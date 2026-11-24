@@ -1,0 +1,185 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerified() && request.auth.token.email == 'talangkamagalingmanghila@gmail.com';
+    }
+
+    function isChannelOwner() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/hubConfig/main) &&
+        get(/databases/$(database)/documents/hubConfig/main).data.ownerUid != '' &&
+        get(/databases/$(database)/documents/hubConfig/main).data.ownerUid == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidLockedGames(lg) {
+      return lg is map &&
+        lg.keys().hasAll(['roleta', 'duck', 'bunotan', 'gartic', 'words']) &&
+        lg.keys().hasOnly(['roleta', 'duck', 'bunotan', 'gartic', 'words']) &&
+        lg.roleta is bool &&
+        lg.duck is bool &&
+        lg.bunotan is bool &&
+        lg.gartic is bool &&
+        lg.words is bool;
+    }
+
+    function isValidMascotCrop(crop) {
+      return crop is map &&
+        crop.keys().hasAll(['zoom', 'x', 'y']) &&
+        crop.keys().hasOnly(['zoom', 'x', 'y']) &&
+        crop.zoom is number && crop.zoom >= 1.0 && crop.zoom <= 3.5 &&
+        crop.x is number && crop.x >= 0 && crop.x <= 100 &&
+        crop.y is number && crop.y >= 0 && crop.y <= 100;
+    }
+
+    function isValidHubConfig(data) {
+      return data.keys().hasAll([
+          'channelName', 'avatarUrl', 'bannerUrl', 'ownerUid', 'ownerName',
+          'claimedAt', 'lockedGames', 'announcement', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'channelName', 'avatarUrl', 'bannerUrl', 'faceOverlayUrl',
+          'faceOverlayOpacity', 'mascotFaceUrl', 'mascotCrop', 'welcomeVoiceUrl',
+          'ownerUid', 'ownerName', 'claimedAt', 'lockedGames', 'announcement',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 60 &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 250000 &&
+        data.bannerUrl is string && data.bannerUrl.size() <= 350000 &&
+        (!('faceOverlayUrl' in data) || (data.faceOverlayUrl is string && data.faceOverlayUrl.size() <= 350000)) &&
+        (!('faceOverlayOpacity' in data) || (data.faceOverlayOpacity is number && data.faceOverlayOpacity >= 0 && data.faceOverlayOpacity <= 40)) &&
+        (!('mascotFaceUrl' in data) || (data.mascotFaceUrl is string && data.mascotFaceUrl.size() <= 350000)) &&
+        (!('mascotCrop' in data) || isValidMascotCrop(data.mascotCrop)) &&
+        (!('welcomeVoiceUrl' in data) || (data.welcomeVoiceUrl is string && data.welcomeVoiceUrl.size() <= 400000)) &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.ownerName is string && data.ownerName.size() <= 80 &&
+        data.claimedAt is timestamp &&
+        isValidLockedGames(data.lockedGames) &&
+        data.announcement is string && data.announcement.size() <= 280 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHubPrivate(data) {
+      return data.keys().hasAll(['ownerUid', 'ownerEmail', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'ownerEmail', 'updatedAt']) &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll(['name', 'points', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'points', 'updatedBy', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        data.points is number && data.points >= 0 && data.points <= 1000000 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Connection test ping document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Public Hub Configuration (Public Read, Super Admin Write Only)
+    match /hubConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if false;
+
+      allow create: if isSuperAdmin() &&
+        isValidId(configId) &&
+        configId == 'main' &&
+        isValidHubConfig(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().claimedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(configId) &&
+        configId == 'main' &&
+        isValidHubConfig(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'channelName', 'avatarUrl', 'bannerUrl',
+          'faceOverlayUrl', 'faceOverlayOpacity', 'mascotFaceUrl', 'mascotCrop',
+          'welcomeVoiceUrl', 'ownerUid', 'ownerName', 'claimedAt',
+          'lockedGames', 'announcement', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Isolated Admin Metadata (Super Admin Only)
+    match /hubPrivate/{docId} {
+      allow get: if isSuperAdmin() && isValidId(docId) && docId == 'owner';
+      allow list: if false;
+
+      allow create: if isSuperAdmin() &&
+        isValidId(docId) &&
+        docId == 'owner' &&
+        isValidHubPrivate(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(docId) &&
+        docId == 'owner' &&
+        isValidHubPrivate(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'ownerEmail', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Stream Mini-Game Viewer Points Leaderboard (Public Read, Super Admin Write Only)
+    match /leaderboard/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if resource.data.points >= 0;
+
+      allow create: if isSuperAdmin() &&
+        isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'points', 'updatedBy', 'updatedAt']);
+
+      allow delete: if isSuperAdmin() && isValidId(entryId);
+    }
+  }
+}

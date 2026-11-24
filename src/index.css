@@ -1,0 +1,326 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #090B14;
+    color: #F1F5F9;
+    overflow-x: hidden;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes spin-ring {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes flag-wave {
+  0%, 100% {
+    transform: skewY(0deg) scaleX(1);
+  }
+  25% {
+    transform: skewY(3deg) scaleX(0.97);
+  }
+  50% {
+    transform: skewY(-2deg) scaleX(1.01);
+  }
+  75% {
+    transform: skewY(2deg) scaleX(0.98);
+  }
+}
+
+@keyframes float-slow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-ring-spin {
+  animation: spin-ring 5s linear infinite;
+}
+
+.animate-flag-wave {
+  animation: flag-wave 2.4s ease-in-out infinite;
+  transform-origin: left center;
+}
+
+.animate-float-slow {
+  animation: float-slow 3.5s ease-in-out infinite;
+}
+
+@keyframes shockwave-expand {
+  0% {
+    transform: scale(0.15);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes zoom-3d-welcome {
+  0% {
+    transform: perspective(900px) translateZ(-700px) rotateX(22deg) scale(0.25);
+    opacity: 0;
+  }
+  55% {
+    transform: perspective(900px) translateZ(45px) rotateX(-4deg) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(900px) translateZ(0px) rotateX(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-shockwave {
+  animation: shockwave-expand 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-welcome-3d {
+  animation: zoom-3d-welcome 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes mascot-breathe {
+  0%, 100% {
+    transform: translateY(0px) rotate(-0.8deg) scaleY(1);
+  }
+  50% {
+    transform: translateY(-3px) rotate(0.9deg) scaleY(1.018);
+  }
+}
+
+@keyframes mascot-nod {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2deg);
+  }
+  35% {
+    transform: translateY(-2.5px) rotate(2.5deg);
+  }
+  70% {
+    transform: translateY(1px) rotate(-1deg);
+  }
+}
+
+@keyframes mascot-wave {
+  0%, 100% {
+    transform: rotate(-10deg);
+  }
+  25% {
+    transform: rotate(22deg);
+  }
+  50% {
+    transform: rotate(-4deg);
+  }
+  75% {
+    transform: rotate(18deg);
+  }
+}
+
+@keyframes mascot-point {
+  0%, 100% {
+    transform: rotate(0deg) translateX(0px);
+  }
+  50% {
+    transform: rotate(-8deg) translateX(2px);
+  }
+}
+
+@keyframes mascot-cheer-jump {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  25% {
+    transform: translateY(-10px) scale(1.04) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-2px) scale(1);
+  }
+  75% {
+    transform: translateY(-12px) scale(1.05) rotate(2deg);
+  }
+}
+
+@keyframes mascot-cheer-wave {
+  0%, 100% {
+    transform: rotate(-28deg);
+  }
+  50% {
+    transform: rotate(34deg);
+  }
+}
+
+@keyframes mascot-cheer-arm-alt {
+  0%, 100% {
+    transform: rotate(-36deg) translateY(-2px);
+  }
+  50% {
+    transform: rotate(14deg) translateY(-6px);
+  }
+}
+
+@keyframes mascot-bubble-pop {
+  0% {
+    transform: scale(0.5) translateY(8px);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.06) translateY(-2px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-mascot-breathe {
+  animation: mascot-breathe 3.4s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.animate-mascot-nod {
+  animation: mascot-nod 3.8s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.animate-mascot-wave {
+  animation: mascot-wave 2.4s ease-in-out infinite;
+}
+
+.animate-mascot-point {
+  animation: mascot-point 3.2s ease-in-out infinite;
+}
+
+.animate-mascot-cheer-jump {
+  animation: mascot-cheer-jump 0.85s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.animate-mascot-cheer-wave {
+  animation: mascot-cheer-wave 0.42s ease-in-out infinite;
+}
+
+.animate-mascot-cheer-arm-alt {
+  animation: mascot-cheer-arm-alt 0.48s ease-in-out infinite;
+}
+
+.animate-mascot-bubble-pop {
+  animation: mascot-bubble-pop 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes congrats-zoom-3d {
+  0% {
+    transform: perspective(800px) scale(0.25) rotateX(28deg);
+    opacity: 0;
+  }
+  60% {
+    transform: perspective(800px) scale(1.12) rotateX(-5deg);
+    opacity: 1;
+  }
+  82% {
+    transform: perspective(800px) scale(0.96) rotateX(2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(800px) scale(1) rotateX(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes spotlight-rays-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.06);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes winner-card-pop {
+  0% {
+    transform: scale(0.78) translateY(24px);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.03) translateY(-4px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-congrats-3d {
+  animation: congrats-zoom-3d 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-spotlight-rays {
+  animation: spotlight-rays-spin 16s linear infinite;
+}
+
+.animate-winner-card {
+  animation: winner-card-pop 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Custom slim studio scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(15, 19, 34, 0.6);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 184, 0, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ring-spin,
+  .animate-flag-wave,
+  .animate-float-slow,
+  .animate-mascot-breathe,
+  .animate-mascot-nod,
+  .animate-mascot-wave,
+  .animate-mascot-point,
+  .animate-mascot-cheer-jump,
+  .animate-mascot-cheer-wave,
+  .animate-mascot-cheer-arm-alt,
+  .animate-spotlight-rays {
+    animation: none !important;
+  }
+}

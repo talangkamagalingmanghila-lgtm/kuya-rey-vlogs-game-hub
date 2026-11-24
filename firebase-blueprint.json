@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "HubConfig": {
+      "title": "HubConfig",
+      "description": "Publicly readable livestream hub branding, ownership lock, tier gates, and live announcement state.",
+      "type": "object",
+      "properties": {
+        "channelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the YouTube channel."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "URL or compressed data URI for the circular YouTube profile avatar."
+        },
+        "bannerUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "URL or compressed data URI for the channel banner artwork."
+        },
+        "faceOverlayUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "URL or transparent PNG/WebP data URI for the background face overlay."
+        },
+        "faceOverlayOpacity": {
+          "type": "number",
+          "description": "Opacity percentage (0 to 40) for the background face overlay."
+        },
+        "mascotFaceUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "URL or PNG/WebP data URI for the animated corner host mascot face cutout."
+        },
+        "mascotCrop": {
+          "type": "object",
+          "description": "Circular head crop coordinates (zoom, x, y) for the animated host mascot."
+        },
+        "welcomeVoiceUrl": {
+          "type": "string",
+          "maxLength": 400000,
+          "description": "Optional custom MP3/WAV voiceover URL or compact audio data URI for the intro splash."
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase UID of the first user who claimed channel ownership, or empty string when unclaimed."
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Public display name of the claimed channel owner."
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when ownership was claimed or initialized."
+        },
+        "lockedGames": {
+          "type": "object",
+          "description": "Per-game access tier lock flags toggled by the Super Admin."
+        },
+        "announcement": {
+          "type": "string",
+          "maxLength": 280,
+          "description": "Optional live announcement pushed by the Super Admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "channelName",
+        "avatarUrl",
+        "bannerUrl",
+        "ownerUid",
+        "ownerName",
+        "claimedAt",
+        "lockedGames",
+        "announcement",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HubOwnerPrivate": {
+      "title": "HubOwnerPrivate",
+      "description": "Isolated PII record storing the channel owner's email address, readable only by the owner or Super Admin.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase UID of the claimed owner."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Verified email address of the claimed owner."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "ownerEmail",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Viewer score record for Gartic on Stream and Words on Stream.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Viewer display name or YouTube handle."
+        },
+        "points": {
+          "type": "number",
+          "description": "Cumulative viewer points across rounds."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the host or Super Admin who last updated this score."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest score update."
+        }
+      },
+      "required": [
+        "name",
+        "points",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/hubConfig/{configId}": {
+      "schema": {
+        "$ref": "#/entities/HubConfig"
+      },
+      "description": "Singleton livestream hub configuration document at /hubConfig/main."
+    },
+    "/hubPrivate/{docId}": {
+      "schema": {
+        "$ref": "#/entities/HubOwnerPrivate"
+      },
+      "description": "PII-isolated owner metadata document at /hubPrivate/owner."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Viewer points leaderboard entries for stream mini-games."
+    }
+  }
+}
