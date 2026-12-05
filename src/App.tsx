@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Megaphone, Shield } from 'lucide-react';
+import { Lock, Megaphone, Minimize2, Shield } from 'lucide-react';
 import { HubProvider, useHub } from './context/HubContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AnimatedBackground } from './components/AnimatedBackground';
@@ -18,6 +18,7 @@ import { BunotanGame } from './games/BunotanGame';
 import { GarticGame } from './games/GarticGame';
 import { WordsGame } from './games/WordsGame';
 import { GAME_TABS } from './types';
+import { audioEngine } from './utils/audioEngine';
 
 const GameStageRouter: React.FC<{ onOpenAuth: () => void }> = ({ onOpenAuth }) => {
   const { activeGame, hubConfig, isSuperAdmin } = useHub();
@@ -72,6 +73,8 @@ const HubLayout: React.FC = () => {
     hubConfig,
     authReady,
     isSuperAdmin,
+    fullBoardMode,
+    setFullBoardMode,
     brandingModalOpen,
     setBrandingModalOpen,
     setSuperAdminPanelOpen,
@@ -91,6 +94,8 @@ const HubLayout: React.FC = () => {
     }
   }, [authReady, isSuperAdmin, setSuperAdminPanelOpen]);
 
+  const is3DGame = activeGame === 'roleta' || activeGame === 'duck' || activeGame === 'bunotan';
+
   return (
     <div className="relative min-h-screen flex flex-col text-slate-100">
       <AnimatedBackground theme={bgTheme} activeGame={activeGame} />
@@ -101,8 +106,8 @@ const HubLayout: React.FC = () => {
         onOpenBranding={() => setBrandingModalOpen(true)}
       />
 
-      {/* Super Admin Live Announcement Strip */}
-      {hubConfig.announcement && (
+      {/* Super Admin Live Announcement Strip (hidden in pure-stage Full Board mode) */}
+      {hubConfig.announcement && !fullBoardMode && (
         <div className="relative z-20 bg-gradient-to-r from-[#FF0033]/25 via-[#8B5CF6]/25 to-[#06B6D4]/25 border-b border-[#F5B800]/40 px-4 py-2">
           <div className="max-w-[1680px] mx-auto flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-[#FDE047]">
             <Megaphone className="w-4 h-4 text-[#FF0033] shrink-0" />
@@ -111,11 +116,33 @@ const HubLayout: React.FC = () => {
         </div>
       )}
 
+      {/* Floating Exit Full Board Button (GPU-composited, zero backdrop-filter over WebGL) */}
+      {fullBoardMode && (
+        <button
+          type="button"
+          onClick={() => {
+            audioEngine.playBrushPop(0.95);
+            setFullBoardMode(false);
+          }}
+          style={{ transform: 'translate3d(0, 0, 0)' }}
+          className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#090B14]/95 hover:bg-[#171E38] border border-[#F5B800]/65 text-[#FDE047] text-xs font-extrabold shadow-[0_8px_28px_rgba(0,0,0,0.6)] transition-transform duration-150 hover:scale-105 cursor-pointer"
+        >
+          <Minimize2 className="w-3.5 h-3.5" />
+          <span>Exit Full Board (ESC)</span>
+        </button>
+      )}
+
       {/* Main Broadcast Stage + Collapsible Sidebar */}
-      <main className="relative z-10 flex-1 w-full max-w-[1680px] mx-auto px-4 lg:px-6 py-4 flex flex-col lg:flex-row items-stretch gap-4 min-h-0">
+      <main
+        className={`relative z-10 flex-1 w-full mx-auto flex flex-col lg:flex-row items-stretch gap-4 min-h-0 ${
+          fullBoardMode ? 'max-w-none p-3 sm:p-4 min-h-screen' : 'max-w-[1680px] px-4 lg:px-6 py-4'
+        }`}
+      >
         <section
           aria-label="Active Game Stage"
-          className="flex-1 min-w-0 bg-[#101426]/74 backdrop-blur-xl border border-white/10 rounded-2xl p-4 sm:p-6 shadow-[0_14px_50px_rgba(0,0,0,0.45)] flex flex-col"
+          className={`flex-1 min-w-0 border border-white/10 rounded-2xl p-4 sm:p-6 shadow-[0_14px_50px_rgba(0,0,0,0.45)] flex flex-col ${
+            is3DGame ? 'bg-[#0C1022]/88' : 'bg-[#101426]/78 backdrop-blur-xl'
+          }`}
         >
           <GameStageRouter onOpenAuth={() => setAuthOpen(true)} />
         </section>
@@ -123,7 +150,7 @@ const HubLayout: React.FC = () => {
         <ParticipantsSidebar />
       </main>
 
-      <CommandBar onOpenAdminAuth={() => setAuthOpen(true)} />
+      {!fullBoardMode && <CommandBar onOpenAdminAuth={() => setAuthOpen(true)} />}
 
       <HostMascot />
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />

@@ -71,6 +71,30 @@ export interface CommandLogItem {
   timestamp: string;
 }
 
+export interface WinnerHistoryItem {
+  id: string;
+  name: string;
+  game: GameId;
+  gameLabel: string;
+  timestamp: number;
+}
+
+export interface GarticSavedState {
+  dataUrl: string;
+  category: WordCategory;
+  wordIndex: number;
+  answerRevealed: boolean;
+  duration: number;
+}
+
+export interface AudioPrefs {
+  bgmEnabled: boolean;
+  bgmVolume: number;
+  sfxMuted: boolean;
+  customBgmName: string;
+  customBgmDataUrl: string;
+}
+
 export interface GameTabMeta {
   id: GameId;
   label: string;

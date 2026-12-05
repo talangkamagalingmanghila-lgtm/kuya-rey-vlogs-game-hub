@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Play, Sparkles, Youtube } from 'lucide-react';
-import { useHub } from '../context/HubContext';
+import { STORAGE_KEYS, useHub } from '../context/HubContext';
 import { audioEngine } from '../utils/audioEngine';
 import { fireGoldenIntroConfetti } from '../utils/confetti';
 
@@ -11,9 +11,17 @@ export const IntroSplashScreen: React.FC = () => {
     hubConfig,
     localVoiceoverUrl,
     setSuperAdminPanelOpen,
+    startBgmOnHubEnter,
   } = useHub();
 
-  const [dismissed, setDismissed] = useState(false);
+  // Skip intro splash on accidental refresh within the same live tab session so progress resumes seamlessly
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(STORAGE_KEYS.SESSION_ENTERED) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [celebrating, setCelebrating] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
 
@@ -36,6 +44,9 @@ export const IntroSplashScreen: React.FC = () => {
     audioEngine.playIntroFanfare();
     audioEngine.announceWelcome(hubConfig.channelName, voiceSource);
     fireGoldenIntroConfetti();
+
+    // Auto-start game-show BGM softly right after user enters Stream Hub
+    startBgmOnHubEnter();
 
     setTimeout(() => {
       setFadingOut(true);
@@ -134,7 +145,8 @@ export const IntroSplashScreen: React.FC = () => {
           <h2
             className="font-display text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-[#FEF08A] via-[#F5B800] to-[#FF0033]"
             style={{
-              filter: 'drop-shadow(0 8px 0 rgba(127, 29, 29, 0.9)) drop-shadow(0 0 38px rgba(245, 184, 0, 0.75))',
+              filter:
+                'drop-shadow(0 8px 0 rgba(127, 29, 29, 0.9)) drop-shadow(0 0 38px rgba(245, 184, 0, 0.75))',
             }}
           >
             WELCOME {hubConfig.channelName.toUpperCase()}!

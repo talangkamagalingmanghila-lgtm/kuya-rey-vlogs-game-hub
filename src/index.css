@@ -290,6 +290,63 @@
   animation: winner-card-pop 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes host-cutout-rise {
+  0% {
+    transform: translate3d(0, 64px, 0) scale(0.86);
+    opacity: 0;
+  }
+  70% {
+    transform: translate3d(0, -6px, 0) scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes placard-hold-in {
+  0% {
+    transform: perspective(900px) rotateX(22deg) rotateZ(-4deg) scale(0.72) translateY(28px);
+    opacity: 0;
+  }
+  72% {
+    transform: perspective(900px) rotateX(4deg) rotateZ(-0.6deg) scale(1.04) translateY(-3px);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(900px) rotateX(6deg) rotateZ(-1.2deg) scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes stamp-slam {
+  0% {
+    transform: scale(2.4) rotate(-18deg);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(0.92) rotate(-7deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-8deg);
+    opacity: 1;
+  }
+}
+
+.animate-host-cutout {
+  animation: host-cutout-rise 0.58s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-placard-hold {
+  animation: placard-hold-in 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-stamp-slam {
+  animation: stamp-slam 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 /* Custom slim studio scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

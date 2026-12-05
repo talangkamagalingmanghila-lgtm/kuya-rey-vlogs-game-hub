@@ -76,6 +76,9 @@ const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _euler = new THREE.Euler();
 const _mat4 = new THREE.Matrix4();
+const _camTargetPos = new THREE.Vector3(0, -1.35, 9.6);
+const _camTargetLook = new THREE.Vector3(0, 0.12, 0);
+const _camLookCurrent = new THREE.Vector3(0, 0.12, 0);
 
 function paintWheelFaceCanvas(canvas: HTMLCanvasElement, names: string[]) {
   const size = canvas.width;
@@ -199,6 +202,7 @@ interface RoletaSceneEngine {
   envTex: THREE.Texture;
   wheelGroup: THREE.Group;
   flapperPivot: THREE.Group;
+  pointerSpotlight: THREE.SpotLight;
   faceCanvas: HTMLCanvasElement;
   faceTex: THREE.CanvasTexture;
   avatarCanvas: HTMLCanvasElement;
@@ -219,6 +223,7 @@ export const RoletaGame: React.FC = () => {
     removeParticipantByName,
     gameStartSignal,
     loadSampleParticipants,
+    fullBoardMode,
   } = useHub();
 
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -234,6 +239,7 @@ export const RoletaGame: React.FC = () => {
   const lastPegIdxRef = useRef<number>(-1);
   const flapperAngleRef = useRef<number>(0);
   const flapperVelRef = useRef<number>(0);
+  const camZoomHoldRef = useRef<number>(0);
   const lastHandledNonceRef = useRef<number>(0);
   const lastUiSyncRef = useRef<number>(0);
 
@@ -364,6 +370,13 @@ export const RoletaGame: React.FC = () => {
     const cyanAccentLight = new THREE.PointLight('#06B6D4', 3.0, 16);
     cyanAccentLight.position.set(4.5, -3.5, 4.5);
     scene.add(cyanAccentLight);
+
+    // Dynamic Drama Spotlight focused on top gold pointer for final slow-down & reveal
+    const pointerSpotlight = new THREE.SpotLight('#FDE047', 0.8, 18, Math.PI / 5.5, 0.55, 1.2);
+    pointerSpotlight.position.set(0, 6.2, 5.5);
+    pointerSpotlight.target.position.set(0, WHEEL_RADIUS + 0.1, 0.2);
+    scene.add(pointerSpotlight);
+    scene.add(pointerSpotlight.target);
 
     // Main Wheel Assembly Group (rotates around Z)
     const wheelGroup = new THREE.Group();
@@ -571,6 +584,7 @@ export const RoletaGame: React.FC = () => {
       envTex,
       wheelGroup,
       flapperPivot,
+      pointerSpotlight,
       faceCanvas,
       faceTex,
       avatarCanvas,
@@ -624,6 +638,8 @@ export const RoletaGame: React.FC = () => {
       const dt = Math.min(rawDt, 0.05);
 
       if (!wheelOffRef.current) {
+        let zoomDrama = 0;
+
         // Advance Wheel Spin Physics
         if (spinningRef.current && !pausedRef.current && spinParamsRef.current) {
           const params = spinParamsRef.current;
@@ -636,22 +652,28 @@ export const RoletaGame: React.FC = () => {
             params.startAngle + (params.targetAngle - params.startAngle) * eased;
           rotationRef.current = currentAngle;
 
-          // Check slice & peg crossing for tick audio and 3D flapper bounce
+          // Compute dynamic slow-down camera zoom & rising suspense tone
+          if (progress > 0.66) {
+            zoomDrama = THREE.MathUtils.smoothstep(progress, 0.66, 0.99);
+            if (progress < 0.97) {
+              audioEngine.playSuspenseRise(zoomDrama);
+            }
+          }
+
+          // Check slice & peg crossing for speed-synced mechanical peg click & 3D flapper bounce
           const sliceIdx = getIndexAtPointer(currentAngle);
           const pegIdx = Math.floor(
             ((((currentAngle - Math.PI / 2) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) /
               ((Math.PI * 2) / engine.pegCount)
           );
 
-          if (sliceIdx !== lastSliceIdxRef.current) {
-            lastSliceIdxRef.current = sliceIdx;
-            audioEngine.playTick(1 + (1 - progress) * 0.35);
-          }
-
           if (pegIdx !== lastPegIdxRef.current) {
             lastPegIdxRef.current = pegIdx;
-            // Physical kick deflecting the 3D flapper clockwise/counter with rotation
             flapperVelRef.current = -15.5;
+            audioEngine.playPegClick(0.75 + (1 - progress) * 0.72);
+          } else if (sliceIdx !== lastSliceIdxRef.current) {
+            lastSliceIdxRef.current = sliceIdx;
+            audioEngine.playPegClick(0.72 + (1 - progress) * 0.6);
           }
 
           if (now - lastUiSyncRef.current > 100) {
@@ -671,11 +693,55 @@ export const RoletaGame: React.FC = () => {
             const winningIdx = getIndexAtPointer(rotationRef.current);
             const winningName = participantsRef.current[winningIdx] || null;
             if (winningName) {
-              setWinner(winningName);
+              camZoomHoldRef.current = 1.8;
               trigger3DConfetti();
+              window.setTimeout(() => {
+                setWinner(winningName);
+              }, 420);
             }
           }
+        } else if (camZoomHoldRef.current > 0) {
+          camZoomHoldRef.current = Math.max(0, camZoomHoldRef.current - dt);
+          zoomDrama = Math.min(1, camZoomHoldRef.current * 0.85);
         }
+
+        // Dynamic Camera Zoom Choreography toward Top Pointer during final slow-down
+        if (zoomDrama > 0.001) {
+          _camTargetPos.set(
+            0,
+            THREE.MathUtils.lerp(-1.35, 1.9, zoomDrama),
+            THREE.MathUtils.lerp(9.6, 5.55, zoomDrama)
+          );
+          _camTargetLook.set(
+            0,
+            THREE.MathUtils.lerp(0.12, 2.55, zoomDrama),
+            THREE.MathUtils.lerp(0, 0.25, zoomDrama)
+          );
+        } else if (spinningRef.current && !pausedRef.current) {
+          const sway = Math.sin(now * 0.0016) * 0.2;
+          _camTargetPos.set(sway, -1.15, 9.25);
+          _camTargetLook.set(0, 0.16, 0);
+        } else {
+          _camTargetPos.set(0, -1.35, 9.6);
+          _camTargetLook.set(0, 0.12, 0);
+        }
+
+        const camLambda = isSoftwareGl ? 9 : 3.8;
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, camLambda, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, camLambda, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, camLambda, dt);
+        _camLookCurrent.x = THREE.MathUtils.damp(_camLookCurrent.x, _camTargetLook.x, camLambda, dt);
+        _camLookCurrent.y = THREE.MathUtils.damp(_camLookCurrent.y, _camTargetLook.y, camLambda, dt);
+        _camLookCurrent.z = THREE.MathUtils.damp(_camLookCurrent.z, _camTargetLook.z, camLambda, dt);
+        camera.lookAt(_camLookCurrent);
+
+        // Ramp top gold pointer spotlight during zoom drama
+        engine.pointerSpotlight.intensity = THREE.MathUtils.damp(
+          engine.pointerSpotlight.intensity,
+          0.9 + zoomDrama * 7.5,
+          6,
+          dt
+        );
 
         // Second-order Spring Physics for 3D Pointer Flapper
         if (!pausedRef.current) {
@@ -989,7 +1055,9 @@ export const RoletaGame: React.FC = () => {
       <div
         onClick={isSpinning ? togglePause : startSpin}
         title={isSpinning ? 'Click to pause/resume' : 'Click to spin the 3D wheel'}
-        className={`relative flex items-center justify-center w-full max-w-[580px] aspect-square my-auto cursor-pointer ${
+        className={`relative flex items-center justify-center w-full ${
+          fullBoardMode ? 'max-w-[740px]' : 'max-w-[580px]'
+        } aspect-square my-auto cursor-pointer ${
           wheelOff || participants.length === 0 ? 'hidden' : 'block'
         }`}
       >

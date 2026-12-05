@@ -398,7 +398,9 @@ export const WordsGame: React.FC = () => {
 
       <WinnerModal
         winner={celebration?.winner ?? null}
+        gameId="words"
         gameLabel={celebration?.label ?? 'Words on Stream'}
+        fanfareStyle="dingdong"
         subtitle={celebration?.subtitle}
         spokenMessage={celebration?.spokenMessage}
         onClose={() => setCelebration(null)}

@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -33,6 +34,7 @@ import {
   OperationType,
 } from '../firebase';
 import {
+  AudioPrefs,
   BgThemeId,
   CommandLogItem,
   DEFAULT_AVATAR_URL,
@@ -50,6 +52,7 @@ import {
   MascotFaceCrop,
   MascotSize,
   SUPER_ADMIN_EMAIL,
+  WinnerHistoryItem,
 } from '../types';
 import { DEFAULT_PARTICIPANTS } from '../data/wordBank';
 import { audioEngine } from '../utils/audioEngine';
@@ -78,7 +81,22 @@ const DEFAULT_HUB_CONFIG: HubConfig = {
   announcement: '',
 };
 
-const STORAGE_KEYS = {
+const DEFAULT_AUDIO_PREFS: AudioPrefs = {
+  bgmEnabled: true,
+  bgmVolume: 0.32,
+  sfxMuted: false,
+  customBgmName: '',
+  customBgmDataUrl: '',
+};
+
+export const STORAGE_KEYS = {
+  HUB_AUTOSAVE: 'krv_hub_autosave_v2',
+  GARTIC_BOARD: 'krv_gartic_board_v2',
+  SESSION_ENTERED: 'krv_session_entered_v1',
+  WINNER_CUTOUT: 'krv_winner_cutout_v1',
+  CONGRATS_VOICE: 'krv_congrats_voice_v1',
+  CONGRATS_VOICE_NAME: 'krv_congrats_voice_name_v1',
+  // Legacy keys for seamless migration & full wipe
   PARTICIPANTS: 'krv_participants_v1',
   AUTO_REMOVE: 'krv_auto_remove_v1',
   BG_THEME: 'krv_bg_theme_v1',
@@ -88,6 +106,147 @@ const STORAGE_KEYS = {
   MASCOT_LAST_SIZE: 'krv_mascot_last_size_v1',
   MASCOT_CORNER: 'krv_mascot_corner_v1',
 };
+
+export const DEFAULT_WINNER_CUTOUT_URL = '/kuya-rey-winner.png';
+
+interface AutoSaveSnapshot {
+  participants: string[];
+  activeGame: GameId;
+  bgTheme: BgThemeId;
+  autoRemoveWinner: boolean;
+  sidebarOpen: boolean;
+  mascotSize: MascotSize;
+  mascotLastVisibleSize: 'small' | 'medium';
+  mascotCorner: MascotCorner;
+  winnerHistory: WinnerHistoryItem[];
+  localLeaderboard: LeaderboardEntry[];
+  audioPrefs: AudioPrefs;
+}
+
+const VALID_GAMES: GameId[] = ['roleta', 'duck', 'bunotan', 'gartic', 'words'];
+const VALID_THEMES: BgThemeId[] = ['neon', 'river', 'galaxy', 'youtube'];
+
+function readInitialSnapshot(): AutoSaveSnapshot {
+  const fallback: AutoSaveSnapshot = {
+    participants: DEFAULT_PARTICIPANTS,
+    activeGame: 'roleta',
+    bgTheme: 'neon',
+    autoRemoveWinner: false,
+    sidebarOpen: true,
+    mascotSize: 'medium',
+    mascotLastVisibleSize: 'medium',
+    mascotCorner: 'bottom-left',
+    winnerHistory: [],
+    localLeaderboard: [],
+    audioPrefs: { ...DEFAULT_AUDIO_PREFS },
+  };
+
+  try {
+    const rawV2 = localStorage.getItem(STORAGE_KEYS.HUB_AUTOSAVE);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<AutoSaveSnapshot>;
+      return {
+        participants: Array.isArray(parsed.participants)
+          ? parsed.participants.filter((x): x is string => typeof x === 'string')
+          : fallback.participants,
+        activeGame:
+          parsed.activeGame && VALID_GAMES.includes(parsed.activeGame)
+            ? parsed.activeGame
+            : fallback.activeGame,
+        bgTheme:
+          parsed.bgTheme && VALID_THEMES.includes(parsed.bgTheme)
+            ? parsed.bgTheme
+            : fallback.bgTheme,
+        autoRemoveWinner: Boolean(parsed.autoRemoveWinner),
+        sidebarOpen: typeof parsed.sidebarOpen === 'boolean' ? parsed.sidebarOpen : true,
+        mascotSize:
+          parsed.mascotSize && ['small', 'medium', 'hidden'].includes(parsed.mascotSize)
+            ? parsed.mascotSize
+            : 'medium',
+        mascotLastVisibleSize:
+          parsed.mascotLastVisibleSize === 'small' ? 'small' : 'medium',
+        mascotCorner:
+          parsed.mascotCorner === 'bottom-right' ? 'bottom-right' : 'bottom-left',
+        winnerHistory: Array.isArray(parsed.winnerHistory)
+          ? parsed.winnerHistory.slice(0, 40)
+          : [],
+        localLeaderboard: Array.isArray(parsed.localLeaderboard)
+          ? parsed.localLeaderboard
+          : [],
+        audioPrefs: {
+          bgmEnabled:
+            typeof parsed.audioPrefs?.bgmEnabled === 'boolean'
+              ? parsed.audioPrefs.bgmEnabled
+              : DEFAULT_AUDIO_PREFS.bgmEnabled,
+          bgmVolume:
+            typeof parsed.audioPrefs?.bgmVolume === 'number'
+              ? Math.max(0, Math.min(1, parsed.audioPrefs.bgmVolume))
+              : DEFAULT_AUDIO_PREFS.bgmVolume,
+          sfxMuted: Boolean(parsed.audioPrefs?.sfxMuted),
+          customBgmName:
+            typeof parsed.audioPrefs?.customBgmName === 'string'
+              ? parsed.audioPrefs.customBgmName
+              : '',
+          customBgmDataUrl:
+            typeof parsed.audioPrefs?.customBgmDataUrl === 'string'
+              ? parsed.audioPrefs.customBgmDataUrl
+              : '',
+        },
+      };
+    }
+
+    // Legacy v1 fallback migration
+    const legacyParticipantsRaw = localStorage.getItem(STORAGE_KEYS.PARTICIPANTS);
+    if (legacyParticipantsRaw) {
+      const parsed = JSON.parse(legacyParticipantsRaw);
+      if (Array.isArray(parsed)) {
+        fallback.participants = parsed.filter((x): x is string => typeof x === 'string');
+      }
+    }
+    const legacyTheme = localStorage.getItem(STORAGE_KEYS.BG_THEME) as BgThemeId | null;
+    if (legacyTheme && VALID_THEMES.includes(legacyTheme)) fallback.bgTheme = legacyTheme;
+    if (localStorage.getItem(STORAGE_KEYS.AUTO_REMOVE) === 'true') {
+      fallback.autoRemoveWinner = true;
+    }
+    const legacyLb = localStorage.getItem(STORAGE_KEYS.LOCAL_LEADERBOARD);
+    if (legacyLb) {
+      const parsedLb = JSON.parse(legacyLb);
+      if (Array.isArray(parsedLb)) fallback.localLeaderboard = parsedLb;
+    }
+    const legacyMascot = localStorage.getItem(STORAGE_KEYS.MASCOT_SIZE) as MascotSize | null;
+    if (legacyMascot && ['small', 'medium', 'hidden'].includes(legacyMascot)) {
+      fallback.mascotSize = legacyMascot;
+    }
+    const legacyLast = localStorage.getItem(STORAGE_KEYS.MASCOT_LAST_SIZE);
+    if (legacyLast === 'small') fallback.mascotLastVisibleSize = 'small';
+    const legacyCorner = localStorage.getItem(STORAGE_KEYS.MASCOT_CORNER);
+    if (legacyCorner === 'bottom-right') fallback.mascotCorner = 'bottom-right';
+  } catch {
+    // ignore storage errors
+  }
+
+  return fallback;
+}
+
+function writeSnapshotSafely(snapshot: AutoSaveSnapshot) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.HUB_AUTOSAVE, JSON.stringify(snapshot));
+  } catch {
+    // If customBgmDataUrl pushed over quota, retry without persisting the raw MP3 bytes
+    try {
+      const trimmed: AutoSaveSnapshot = {
+        ...snapshot,
+        audioPrefs: {
+          ...snapshot.audioPrefs,
+          customBgmDataUrl: '',
+        },
+      };
+      localStorage.setItem(STORAGE_KEYS.HUB_AUTOSAVE, JSON.stringify(trimmed));
+    } catch {
+      // ignore remaining quota failures
+    }
+  }
+}
 
 interface HubContextValue {
   user: User | null;
@@ -101,24 +260,54 @@ interface HubContextValue {
   setActiveGame: (game: GameId) => void;
   bgTheme: BgThemeId;
   setBgTheme: (theme: BgThemeId) => void;
+  // Audio controls
   muted: boolean;
   toggleMute: () => void;
+  bgmEnabled: boolean;
+  setBgmEnabled: (enabled: boolean) => void;
+  toggleBgm: () => void;
+  bgmVolume: number;
+  setBgmVolume: (vol: number) => void;
+  customBgmName: string;
+  uploadCustomBgm: (file: File) => Promise<void>;
+  clearCustomBgm: () => void;
+  customCongratsVoiceName: string;
+  uploadCustomCongratsVoice: (file: File) => Promise<void>;
+  clearCustomCongratsVoice: () => void;
+  winnerCutoutUrl: string;
+  isCustomWinnerCutout: boolean;
+  uploadWinnerCutout: (file: File) => Promise<void>;
+  resetWinnerCutout: () => void;
+  startBgmOnHubEnter: () => void;
+  // Layout & Full Board controls
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
+  fullBoardMode: boolean;
+  setFullBoardMode: (val: boolean) => void;
+  toggleFullBoardMode: () => void;
+  // Participants & Winner History
   participants: string[];
   setParticipants: React.Dispatch<React.SetStateAction<string[]>>;
   addParticipantsFromText: (raw: string) => number;
   shuffleParticipants: () => void;
+  sortParticipantsAlphabetically: () => void;
   clearParticipants: () => void;
   removeParticipantAt: (index: number) => void;
   removeParticipantByName: (name: string) => void;
   loadSampleParticipants: () => void;
   autoRemoveWinner: boolean;
   setAutoRemoveWinner: (val: boolean) => void;
+  winnerHistory: WinnerHistoryItem[];
+  recordWinner: (name: string, game: GameId, gameLabel: string) => void;
+  // Reset all persisted data
+  resetNonce: number;
+  resetAllHubData: () => void;
+  // Leaderboard
   leaderboard: LeaderboardEntry[];
   awardViewerPoints: (viewerName: string, delta: number) => Promise<void>;
   removeLeaderboardEntry: (id: string) => Promise<void>;
   resetLeaderboard: () => Promise<void>;
+  // Auth & Admin
   loginWithGoogle: () => Promise<{ claimedOwnership: boolean }>;
   logout: () => Promise<void>;
   updateBranding: (payload: {
@@ -155,26 +344,35 @@ interface HubContextValue {
 const HubContext = createContext<HubContextValue | null>(null);
 
 export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialRef = useRef<AutoSaveSnapshot | null>(null);
+  if (!initialRef.current) {
+    initialRef.current = readInitialSnapshot();
+  }
+  const initial = initialRef.current;
+
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
   const [hubConfig, setHubConfig] = useState<HubConfig>(DEFAULT_HUB_CONFIG);
   const [configExistsInDb, setConfigExistsInDb] = useState(false);
 
-  const [activeGame, setActiveGame] = useState<GameId>('roleta');
-  const [bgTheme, setBgThemeState] = useState<BgThemeId>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.BG_THEME) as BgThemeId | null;
-      return saved && ['neon', 'river', 'galaxy', 'youtube'].includes(saved) ? saved : 'neon';
-    } catch {
-      return 'neon';
-    }
-  });
+  const [activeGame, setActiveGame] = useState<GameId>(initial.activeGame);
+  const [bgTheme, setBgThemeState] = useState<BgThemeId>(initial.bgTheme);
 
-  const [muted, setMuted] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [muted, setMuted] = useState<boolean>(initial.audioPrefs.sfxMuted);
+  const [bgmEnabled, setBgmEnabledState] = useState<boolean>(initial.audioPrefs.bgmEnabled);
+  const [bgmVolume, setBgmVolumeState] = useState<number>(initial.audioPrefs.bgmVolume);
+  const [customBgmName, setCustomBgmName] = useState<string>(initial.audioPrefs.customBgmName);
+  const [customBgmDataUrl, setCustomBgmDataUrl] = useState<string>(
+    initial.audioPrefs.customBgmDataUrl
+  );
+
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(initial.sidebarOpen);
+  const [fullBoardMode, setFullBoardMode] = useState<boolean>(false);
   const [brandingModalOpen, setBrandingModalOpen] = useState(false);
   const [superAdminPanelOpen, setSuperAdminPanelOpen] = useState(false);
+  const [resetNonce, setResetNonce] = useState(0);
+
   const [localVoiceoverUrl, setLocalVoiceoverUrl] = useState<string>(() => {
     try {
       return localStorage.getItem(STORAGE_KEYS.LOCAL_VOICEOVER) || '';
@@ -183,72 +381,49 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
-  const [mascotSize, setMascotSizeState] = useState<MascotSize>(() => {
+  const [customWinnerCutoutUrl, setCustomWinnerCutoutUrl] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.MASCOT_SIZE) as MascotSize | null;
-      return saved && ['small', 'medium', 'hidden'].includes(saved) ? saved : 'medium';
+      return localStorage.getItem(STORAGE_KEYS.WINNER_CUTOUT) || '';
     } catch {
-      return 'medium';
+      return '';
     }
   });
 
-  const [mascotLastVisibleSize, setMascotLastVisibleSize] = useState<'small' | 'medium'>(() => {
+  const [customCongratsVoiceName, setCustomCongratsVoiceName] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.MASCOT_LAST_SIZE);
-      return saved === 'small' ? 'small' : 'medium';
+      return localStorage.getItem(STORAGE_KEYS.CONGRATS_VOICE_NAME) || '';
     } catch {
-      return 'medium';
+      return '';
     }
   });
 
-  const [mascotCorner, setMascotCornerState] = useState<MascotCorner>(() => {
+  const [customCongratsVoiceUrl, setCustomCongratsVoiceUrl] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.MASCOT_CORNER) as MascotCorner | null;
-      return saved === 'bottom-right' ? 'bottom-right' : 'bottom-left';
+      return localStorage.getItem(STORAGE_KEYS.CONGRATS_VOICE) || '';
     } catch {
-      return 'bottom-left';
+      return '';
     }
   });
+
+  const [mascotSize, setMascotSizeState] = useState<MascotSize>(initial.mascotSize);
+  const [mascotLastVisibleSize, setMascotLastVisibleSize] = useState<'small' | 'medium'>(
+    initial.mascotLastVisibleSize
+  );
+  const [mascotCorner, setMascotCornerState] = useState<MascotCorner>(initial.mascotCorner);
 
   const [mascotCheerEvent, setMascotCheerEvent] = useState<{
     nonce: number;
     winnerName: string;
   } | null>(null);
 
-  const [participants, setParticipants] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.PARTICIPANTS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === 'string');
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return DEFAULT_PARTICIPANTS;
-  });
-
-  const [autoRemoveWinner, setAutoRemoveWinnerState] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEYS.AUTO_REMOVE) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [participants, setParticipants] = useState<string[]>(initial.participants);
+  const [autoRemoveWinner, setAutoRemoveWinnerState] = useState<boolean>(initial.autoRemoveWinner);
+  const [winnerHistory, setWinnerHistory] = useState<WinnerHistoryItem[]>(initial.winnerHistory);
 
   const [dbLeaderboard, setDbLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [localLeaderboard, setLocalLeaderboard] = useState<LeaderboardEntry[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.LOCAL_LEADERBOARD);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
+  const [localLeaderboard, setLocalLeaderboard] = useState<LeaderboardEntry[]>(
+    initial.localLeaderboard
+  );
 
   const [gameStartSignal, setGameStartSignal] = useState<{ game: GameId; nonce: number } | null>(
     null
@@ -264,29 +439,131 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
   ]);
 
+  // Initialize audioEngine settings on mount (BGM starts smoothly on Enter Stream Hub or gesture if already entered)
+  useEffect(() => {
+    audioEngine.setMuted(initial.audioPrefs.sfxMuted);
+    audioEngine.setBgmVolume(initial.audioPrefs.bgmVolume);
+    if (initial.audioPrefs.customBgmDataUrl) {
+      audioEngine.setCustomBgm(initial.audioPrefs.customBgmDataUrl);
+    }
+    if (customCongratsVoiceUrl) {
+      audioEngine.setCustomCongratsVoice(customCongratsVoiceUrl);
+    }
+
+    // If user refreshed an already-entered session with BGM enabled, unlock on first gesture
+    const alreadyEntered = (() => {
+      try {
+        return sessionStorage.getItem(STORAGE_KEYS.SESSION_ENTERED) === '1';
+      } catch {
+        return false;
+      }
+    })();
+
+    if (alreadyEntered && initial.audioPrefs.bgmEnabled) {
+      audioEngine.setBgmEnabled(true);
+    }
+
+    const handleFirstGesture = () => {
+      audioEngine.unlockAudioIfNeeded();
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, [initial]);
+
+  // Latest auto-save snapshot ref for debounced write + synchronous pagehide/beforeunload flush
+  const latestSnapshotRef = useRef<AutoSaveSnapshot>(initial);
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const nextSnapshot: AutoSaveSnapshot = {
+      participants,
+      activeGame,
+      bgTheme,
+      autoRemoveWinner,
+      sidebarOpen,
+      mascotSize,
+      mascotLastVisibleSize,
+      mascotCorner,
+      winnerHistory,
+      localLeaderboard,
+      audioPrefs: {
+        bgmEnabled,
+        bgmVolume,
+        sfxMuted: muted,
+        customBgmName,
+        customBgmDataUrl,
+      },
+    };
+    latestSnapshotRef.current = nextSnapshot;
+
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      writeSnapshotSafely(latestSnapshotRef.current);
+      saveTimerRef.current = null;
+    }, 320);
+
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, [
+    participants,
+    activeGame,
+    bgTheme,
+    autoRemoveWinner,
+    sidebarOpen,
+    mascotSize,
+    mascotLastVisibleSize,
+    mascotCorner,
+    winnerHistory,
+    localLeaderboard,
+    bgmEnabled,
+    bgmVolume,
+    muted,
+    customBgmName,
+    customBgmDataUrl,
+  ]);
+
+  // Synchronous flush on refresh, back navigation, or tab exit
+  useEffect(() => {
+    const flushNow = () => {
+      writeSnapshotSafely(latestSnapshotRef.current);
+    };
+    window.addEventListener('beforeunload', flushNow);
+    window.addEventListener('pagehide', flushNow);
+    return () => {
+      window.removeEventListener('beforeunload', flushNow);
+      window.removeEventListener('pagehide', flushNow);
+    };
+  }, []);
+
+  // ESC shortcut exits Full Board mode cleanly
+  useEffect(() => {
+    if (!fullBoardMode) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFullBoardMode(false);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [fullBoardMode]);
+
   const setBgTheme = useCallback((theme: BgThemeId) => {
     setBgThemeState(theme);
-    try {
-      localStorage.setItem(STORAGE_KEYS.BG_THEME, theme);
-    } catch {
-      // ignore
-    }
   }, []);
 
   const setMascotSize = useCallback((size: MascotSize) => {
     setMascotSizeState(size);
     if (size !== 'hidden') {
       setMascotLastVisibleSize(size);
-      try {
-        localStorage.setItem(STORAGE_KEYS.MASCOT_LAST_SIZE, size);
-      } catch {
-        // ignore
-      }
-    }
-    try {
-      localStorage.setItem(STORAGE_KEYS.MASCOT_SIZE, size);
-    } catch {
-      // ignore
     }
   }, []);
 
@@ -296,11 +573,6 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setMascotCorner = useCallback((corner: MascotCorner) => {
     setMascotCornerState(corner);
-    try {
-      localStorage.setItem(STORAGE_KEYS.MASCOT_CORNER, corner);
-    } catch {
-      // ignore
-    }
   }, []);
 
   const triggerMascotCheer = useCallback((winnerName = '') => {
@@ -309,28 +581,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setAutoRemoveWinner = useCallback((val: boolean) => {
     setAutoRemoveWinnerState(val);
-    try {
-      localStorage.setItem(STORAGE_KEYS.AUTO_REMOVE, String(val));
-    } catch {
-      // ignore
-    }
   }, []);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.PARTICIPANTS, JSON.stringify(participants));
-    } catch {
-      // ignore quota
-    }
-  }, [participants]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.LOCAL_LEADERBOARD, JSON.stringify(localLeaderboard));
-    } catch {
-      // ignore
-    }
-  }, [localLeaderboard]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -338,6 +589,200 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       audioEngine.setMuted(next);
       return next;
     });
+  }, []);
+
+  const setBgmEnabled = useCallback((enabled: boolean) => {
+    setBgmEnabledState(enabled);
+    audioEngine.setBgmEnabled(enabled);
+  }, []);
+
+  const toggleBgm = useCallback(() => {
+    setBgmEnabledState((prev) => {
+      const next = !prev;
+      audioEngine.setBgmEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const setBgmVolume = useCallback((vol: number) => {
+    const clamped = Math.max(0, Math.min(1, vol));
+    setBgmVolumeState(clamped);
+    audioEngine.setBgmVolume(clamped);
+  }, []);
+
+  const startBgmOnHubEnter = useCallback(() => {
+    try {
+      sessionStorage.setItem(STORAGE_KEYS.SESSION_ENTERED, '1');
+    } catch {
+      // ignore
+    }
+    if (bgmEnabled) {
+      audioEngine.setBgmVolume(bgmVolume);
+      audioEngine.setBgmEnabled(true);
+      audioEngine.duckBgm(2400);
+    }
+  }, [bgmEnabled, bgmVolume]);
+
+  const uploadCustomBgm = useCallback(async (file: File) => {
+    if (!file) return;
+    const cleanName = file.name.slice(0, 40);
+
+    // If <= 1.8MB store as data URL for persistence across reloads; otherwise use fast object URL
+    if (file.size <= 1_800_000) {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read audio file'));
+        reader.readAsDataURL(file);
+      });
+      setCustomBgmName(cleanName);
+      setCustomBgmDataUrl(dataUrl);
+      audioEngine.setCustomBgm(dataUrl);
+      setBgmEnabledState(true);
+      audioEngine.setBgmEnabled(true);
+    } else {
+      const blobUrl = URL.createObjectURL(file);
+      setCustomBgmName(cleanName);
+      setCustomBgmDataUrl('');
+      audioEngine.setCustomBgm(blobUrl);
+      setBgmEnabledState(true);
+      audioEngine.setBgmEnabled(true);
+    }
+  }, []);
+
+  const clearCustomBgm = useCallback(() => {
+    setCustomBgmName('');
+    setCustomBgmDataUrl('');
+    audioEngine.setCustomBgm('');
+  }, []);
+
+  const uploadCustomCongratsVoice = useCallback(async (file: File) => {
+    if (!file) return;
+    const cleanName = file.name.slice(0, 40);
+    if (file.size <= 1_800_000) {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read congrats audio file'));
+        reader.readAsDataURL(file);
+      });
+      setCustomCongratsVoiceName(cleanName);
+      setCustomCongratsVoiceUrl(dataUrl);
+      audioEngine.setCustomCongratsVoice(dataUrl);
+      try {
+        localStorage.setItem(STORAGE_KEYS.CONGRATS_VOICE, dataUrl);
+        localStorage.setItem(STORAGE_KEYS.CONGRATS_VOICE_NAME, cleanName);
+      } catch {
+        // ignore quota errors
+      }
+    } else {
+      const blobUrl = URL.createObjectURL(file);
+      setCustomCongratsVoiceName(cleanName);
+      setCustomCongratsVoiceUrl(blobUrl);
+      audioEngine.setCustomCongratsVoice(blobUrl);
+    }
+  }, []);
+
+  const clearCustomCongratsVoice = useCallback(() => {
+    setCustomCongratsVoiceName('');
+    setCustomCongratsVoiceUrl('');
+    audioEngine.setCustomCongratsVoice('');
+    try {
+      localStorage.removeItem(STORAGE_KEYS.CONGRATS_VOICE);
+      localStorage.removeItem(STORAGE_KEYS.CONGRATS_VOICE_NAME);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const uploadWinnerCutout = useCallback(async (file: File) => {
+    if (!file) return;
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read cutout image'));
+      reader.readAsDataURL(file);
+    });
+    setCustomWinnerCutoutUrl(dataUrl);
+    try {
+      localStorage.setItem(STORAGE_KEYS.WINNER_CUTOUT, dataUrl);
+    } catch {
+      // ignore quota errors
+    }
+  }, []);
+
+  const resetWinnerCutout = useCallback(() => {
+    setCustomWinnerCutoutUrl('');
+    try {
+      localStorage.removeItem(STORAGE_KEYS.WINNER_CUTOUT);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleFullBoardMode = useCallback(() => {
+    setFullBoardMode((prev) => !prev);
+  }, []);
+
+  const recordWinner = useCallback((name: string, game: GameId, gameLabel: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setWinnerHistory((prev) => [
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: clean,
+        game,
+        gameLabel,
+        timestamp: Date.now(),
+      },
+      ...prev.slice(0, 39),
+    ]);
+  }, []);
+
+  const resetAllHubData = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    try {
+      Object.values(STORAGE_KEYS).forEach((key) => {
+        if (key !== STORAGE_KEYS.SESSION_ENTERED) {
+          localStorage.removeItem(key);
+        }
+      });
+    } catch {
+      // ignore storage errors
+    }
+
+    audioEngine.stopRiverAmbience();
+    audioEngine.cancelSpeech();
+    audioEngine.setCustomBgm('');
+    audioEngine.setCustomCongratsVoice('');
+    audioEngine.setBgmEnabled(false);
+    audioEngine.setBgmVolume(DEFAULT_AUDIO_PREFS.bgmVolume);
+    audioEngine.setMuted(false);
+
+    setParticipants(DEFAULT_PARTICIPANTS);
+    setActiveGame('roleta');
+    setBgThemeState('neon');
+    setAutoRemoveWinnerState(false);
+    setSidebarOpen(true);
+    setFullBoardMode(false);
+    setMascotSizeState('medium');
+    setMascotLastVisibleSize('medium');
+    setMascotCornerState('bottom-left');
+    setWinnerHistory([]);
+    setLocalLeaderboard([]);
+    setBgmEnabledState(false);
+    setBgmVolumeState(DEFAULT_AUDIO_PREFS.bgmVolume);
+    setMuted(false);
+    setCustomBgmName('');
+    setCustomBgmDataUrl('');
+    setCustomCongratsVoiceName('');
+    setCustomCongratsVoiceUrl('');
+    setCustomWinnerCutoutUrl('');
+    setResetNonce((n) => n + 1);
   }, []);
 
   const pushCommandLog = useCallback(
@@ -469,8 +914,6 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [user]);
 
   const isOwner = isSuperAdmin;
-
-  // Branding, logo, voiceover & mascot face customization restricted strictly to Developer Super Admin
   const canCustomizeBranding = isSuperAdmin;
 
   const loginWithGoogle = useCallback(async () => {
@@ -545,7 +988,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (rawVoice) localStorage.setItem(STORAGE_KEYS.LOCAL_VOICEOVER, rawVoice);
         else localStorage.removeItem(STORAGE_KEYS.LOCAL_VOICEOVER);
       } catch {
-        // ignore storage quota for oversized local files
+        // ignore storage quota
       }
 
       try {
@@ -674,11 +1117,14 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [user, isSuperAdmin, configExistsInDb]);
 
-  // Leaderboard (uses Firestore when Owner/Admin is signed in, local state otherwise)
+  // Leaderboard (uses Firestore when Owner/Admin is signed in, local persisted state otherwise)
   const leaderboard = useMemo(() => {
-    const merged = dbLeaderboard.length > 0 || (user && (isOwner || isSuperAdmin))
-      ? dbLeaderboard
-      : localLeaderboard;
+    const merged =
+      dbLeaderboard.length > 0 && user && (isOwner || isSuperAdmin)
+        ? dbLeaderboard
+        : localLeaderboard.length > 0
+        ? localLeaderboard
+        : dbLeaderboard;
     return [...merged].sort((a, b) => b.points - a.points);
   }, [dbLeaderboard, localLeaderboard, user, isOwner, isSuperAdmin]);
 
@@ -720,9 +1166,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } else {
         setLocalLeaderboard((prev) => {
-          const idx = prev.findIndex(
-            (e) => e.name.toLowerCase() === cleanName.toLowerCase()
-          );
+          const idx = prev.findIndex((e) => e.name.toLowerCase() === cleanName.toLowerCase());
           if (idx >= 0) {
             const updated = [...prev];
             updated[idx] = {
@@ -781,6 +1225,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const shuffleParticipants = useCallback(() => {
+    audioEngine.playBrushPop(0.95);
     setParticipants((prev) => {
       const next = [...prev];
       for (let i = next.length - 1; i > 0; i--) {
@@ -791,7 +1236,19 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
+  const sortParticipantsAlphabetically = useCallback(() => {
+    audioEngine.playBrushPop(1.12);
+    setParticipants((prev) => {
+      const sorted = prev
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0)
+        .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+      return sorted;
+    });
+  }, []);
+
   const clearParticipants = useCallback(() => {
+    audioEngine.playBrushPop(0.8);
     setParticipants([]);
   }, []);
 
@@ -829,18 +1286,42 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setBgTheme,
     muted,
     toggleMute,
+    bgmEnabled,
+    setBgmEnabled,
+    toggleBgm,
+    bgmVolume,
+    setBgmVolume,
+    customBgmName,
+    uploadCustomBgm,
+    clearCustomBgm,
+    customCongratsVoiceName,
+    uploadCustomCongratsVoice,
+    clearCustomCongratsVoice,
+    winnerCutoutUrl: customWinnerCutoutUrl || DEFAULT_WINNER_CUTOUT_URL,
+    isCustomWinnerCutout: Boolean(customWinnerCutoutUrl),
+    uploadWinnerCutout,
+    resetWinnerCutout,
+    startBgmOnHubEnter,
     sidebarOpen,
     setSidebarOpen,
+    fullBoardMode,
+    setFullBoardMode,
+    toggleFullBoardMode,
     participants,
     setParticipants,
     addParticipantsFromText,
     shuffleParticipants,
+    sortParticipantsAlphabetically,
     clearParticipants,
     removeParticipantAt,
     removeParticipantByName,
     loadSampleParticipants,
     autoRemoveWinner,
     setAutoRemoveWinner,
+    winnerHistory,
+    recordWinner,
+    resetNonce,
+    resetAllHubData,
     leaderboard,
     awardViewerPoints,
     removeLeaderboardEntry,

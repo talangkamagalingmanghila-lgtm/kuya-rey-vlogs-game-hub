@@ -24,11 +24,13 @@ import {
   setupStudioEnvironment,
 } from '../utils/threeHelpers';
 
-type CameraPreset = 'leader' | 'side' | 'finish';
+type CameraPreset = 'leader' | 'side' | 'finish' | 'podium';
 
 interface DuckState {
   name: string;
+  laneNumber: number;
   x: number;
+  y: number;
   z: number;
   speed: number;
   targetSpeed: number;
@@ -38,6 +40,7 @@ interface DuckState {
   bodyColor: THREE.Color;
   hatColor: THREE.Color;
   finishedRank: number | null;
+  podiumSlot: 1 | 2 | 3 | null;
   sprite: THREE.Sprite;
   badgeBaseY: number;
 }
@@ -77,6 +80,7 @@ const CAMERA_PRESETS: { id: CameraPreset; label: string }[] = [
   { id: 'leader', label: 'Follow Leader Cam' },
   { id: 'side', label: 'Broadcast Side View' },
   { id: 'finish', label: 'Finish Line Cam' },
+  { id: 'podium', label: '3D Podium Cam' },
 ];
 
 const MAX_FOAM_PARTICLES = 420;
@@ -164,38 +168,75 @@ function createCheckerTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createPodiumPlaqueTexture(rankText: string, accentHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#0B1124';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 10;
+    ctx.strokeRect(6, 6, 244, 116);
+    ctx.fillStyle = accentHex;
+    ctx.font = '900 58px "Outfit", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(rankText, 128, 66);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createNameBadgeSprite(
   name: string,
+  laneNumber: number,
   accentHex: string,
   maxAniso: number
 ): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
+  canvas.width = 300;
+  canvas.height = 68;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 256, 64);
+    ctx.clearRect(0, 0, 300, 68);
 
     // Pill backdrop
-    ctx.fillStyle = 'rgba(9, 11, 20, 0.88)';
+    ctx.fillStyle = 'rgba(9, 11, 20, 0.92)';
     ctx.beginPath();
-    ctx.roundRect(8, 8, 240, 44, 22);
+    ctx.roundRect(6, 8, 288, 50, 25);
     ctx.fill();
 
     // Accent border
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = accentHex;
     ctx.beginPath();
-    ctx.roundRect(8, 8, 240, 44, 22);
+    ctx.roundRect(6, 8, 288, 50, 25);
     ctx.stroke();
 
-    // Crisp name label
-    const label = name.length > 14 ? `${name.slice(0, 13)}…` : name;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 24px "Plus Jakarta Sans", Arial, sans-serif';
+    // Numbered duck badge on left (#1, #2, ...)
+    const numStr = `#${laneNumber}`;
+    const pillW = numStr.length >= 4 ? 68 : 54;
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.roundRect(14, 15, pillW, 36, 18);
+    ctx.fill();
+
+    ctx.fillStyle = '#090B14';
+    ctx.font = '900 20px "Plus Jakarta Sans", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, 128, 31);
+    ctx.fillText(numStr, 14 + pillW / 2, 34);
+
+    // Crisp name label
+    const label = name.length > 13 ? `${name.slice(0, 12)}…` : name;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 23px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 24 + pillW, 34);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -211,7 +252,7 @@ function createNameBadgeSprite(
     sizeAttenuation: true,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.55, 0.64, 1);
+  sprite.scale.set(2.9, 0.66, 1);
   return sprite;
 }
 
@@ -341,6 +382,7 @@ export const DuckRaceGame: React.FC = () => {
     removeParticipantByName,
     gameStartSignal,
     loadSampleParticipants,
+    fullBoardMode,
   } = useHub();
 
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -349,6 +391,7 @@ export const DuckRaceGame: React.FC = () => {
 
   const isRacingRef = useRef(false);
   const isPausedRef = useRef(false);
+  const podiumPhaseRef = useRef(false);
   const cameraPresetRef = useRef<CameraPreset>('leader');
   const durationSecRef = useRef<number>(15);
   const courseLengthRef = useRef<number>(105);
@@ -357,6 +400,10 @@ export const DuckRaceGame: React.FC = () => {
   const lastQuackAtRef = useRef<number>(0);
   const lastUiSyncAtRef = useRef<number>(0);
   const lastHandledNonceRef = useRef<number>(0);
+  const lastLeaderNameRef = useRef<string>('');
+  const lastOvertakeSfxAtRef = useRef<number>(0);
+  const overtakeZoomRef = useRef<number>(0);
+  const winnerTimeoutRef = useRef<number | null>(null);
 
   const [isRacing, setIsRacing] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -364,6 +411,7 @@ export const DuckRaceGame: React.FC = () => {
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('leader');
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
   const [leaderName, setLeaderName] = useState<string>('');
+  const [overtakeAlert, setOvertakeAlert] = useState<string | null>(null);
   const [podium, setPodium] = useState<string[]>([]);
   const [winner, setWinner] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -691,6 +739,82 @@ export const DuckRaceGame: React.FC = () => {
       flagMesh.rotation.y = -Math.PI / 2;
       engine.finishGroup.add(flagMesh);
       engine.flagMesh = flagMesh;
+
+      // COMPOSITE 3D FINISH-LINE PODIUM right beyond the arch (x = courseLen + 9.2)
+      const podiumX = courseLen + 9.2;
+      const deckMat = new THREE.MeshStandardMaterial({
+        color: '#0F172A',
+        metalness: 0.65,
+        roughness: 0.28,
+      });
+      const cyanTrimMat = new THREE.MeshStandardMaterial({
+        color: '#06B6D4',
+        emissive: '#06B6D4',
+        emissiveIntensity: 1.15,
+        roughness: 0.2,
+      });
+      const silverMat = new THREE.MeshPhysicalMaterial({
+        color: '#E2E8F0',
+        metalness: 0.88,
+        roughness: 0.22,
+        clearcoat: 0.45,
+      });
+      const bronzeMat = new THREE.MeshPhysicalMaterial({
+        color: '#D97706',
+        metalness: 0.85,
+        roughness: 0.26,
+        clearcoat: 0.35,
+      });
+
+      const podiumDeck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.44, 10.6), deckMat);
+      podiumDeck.position.set(podiumX, 0.22, 0);
+      podiumDeck.receiveShadow = true;
+      engine.finishGroup.add(podiumDeck);
+
+      const deckTrim = new THREE.Mesh(new THREE.BoxGeometry(4.56, 0.1, 10.76), cyanTrimMat);
+      deckTrim.position.set(podiumX, 0.44, 0);
+      engine.finishGroup.add(deckTrim);
+
+      const tiers = [
+        { rank: '1ST', z: 0, h: 2.15, mat: goldMat, accent: '#F5B800' },
+        { rank: '2ND', z: -2.85, h: 1.45, mat: silverMat, accent: '#E2E8F0' },
+        { rank: '3RD', z: 2.85, h: 1.0, mat: bronzeMat, accent: '#F59E0B' },
+      ];
+
+      tiers.forEach((tier) => {
+        const pedestal = new THREE.Mesh(new THREE.BoxGeometry(2.45, tier.h, 2.45), tier.mat);
+        pedestal.position.set(podiumX, 0.44 + tier.h / 2, tier.z);
+        pedestal.castShadow = true;
+        pedestal.receiveShadow = true;
+        engine.finishGroup.add(pedestal);
+
+        const plaqueTex = createPodiumPlaqueTexture(tier.rank, tier.accent);
+        const plaqueMat = new THREE.MeshStandardMaterial({
+          map: plaqueTex,
+          roughness: 0.3,
+          metalness: 0.1,
+        });
+        const plaqueGeo = new THREE.PlaneGeometry(1.75, 0.82);
+
+        const frontPlaque = new THREE.Mesh(plaqueGeo, plaqueMat);
+        frontPlaque.position.set(podiumX + 1.24, 0.44 + tier.h * 0.54, tier.z);
+        frontPlaque.rotation.y = Math.PI / 2;
+        engine.finishGroup.add(frontPlaque);
+
+        const backPlaque = new THREE.Mesh(plaqueGeo, plaqueMat);
+        backPlaque.position.set(podiumX - 1.24, 0.44 + tier.h * 0.54, tier.z);
+        backPlaque.rotation.y = -Math.PI / 2;
+        engine.finishGroup.add(backPlaque);
+      });
+
+      // Flanking Podium Trophy Pillars
+      [-4.65, 4.65].forEach((tz) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 3.2, 10), goldMat);
+        post.position.set(podiumX - 1.4, 2.0, tz);
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), redNeonMat);
+        orb.position.set(podiumX - 1.4, 3.7, tz);
+        engine.finishGroup.add(post, orb);
+      });
     },
     []
   );
@@ -773,14 +897,17 @@ export const DuckRaceGame: React.FC = () => {
         wings.setColorAt(idx * 2, bodyColor);
         wings.setColorAt(idx * 2 + 1, bodyColor);
 
-        const sprite = createNameBadgeSprite(name, hatHex, maxAniso);
+        const laneNumber = idx + 1;
+        const sprite = createNameBadgeSprite(name, laneNumber, hatHex, maxAniso);
         const badgeBaseY = 2.15 + (idx % 3) * 0.42;
         sprite.position.set(0, badgeBaseY, laneZ);
         engine.duckGroup.add(sprite);
 
         return {
           name,
+          laneNumber,
           x: 0,
+          y: 0.22,
           z: laneZ,
           speed: baseAvgSpeed * (0.85 + Math.random() * 0.3),
           targetSpeed: baseAvgSpeed * (0.8 + Math.random() * 0.45),
@@ -790,6 +917,7 @@ export const DuckRaceGame: React.FC = () => {
           bodyColor,
           hatColor,
           finishedRank: null,
+          podiumSlot: null,
           sprite,
           badgeBaseY,
         };
@@ -823,79 +951,87 @@ export const DuckRaceGame: React.FC = () => {
 
     for (let i = 0; i < ducks.length; i++) {
       const d = ducks[i];
-      const bob = Math.sin(timeSec * (activeSwim ? 5.8 : 2.2) + d.bobPhase) * 0.08;
-      const pitch = activeSwim
+      const onPodium = podiumPhaseRef.current && d.podiumSlot !== null;
+      const bob = onPodium
+        ? Math.abs(Math.sin(timeSec * 6.5 + d.bobPhase)) * (d.podiumSlot === 1 ? 0.34 : 0.2)
+        : Math.sin(timeSec * (activeSwim ? 5.8 : 2.2) + d.bobPhase) * 0.08;
+      const pitch = onPodium
+        ? Math.sin(timeSec * 6.5 + d.bobPhase) * 0.08
+        : activeSwim
         ? Math.sin(timeSec * 5.2 + d.bobPhase) * 0.07
         : Math.sin(timeSec * 1.8 + d.bobPhase) * 0.025;
-      const roll = Math.cos(timeSec * 3.8 + d.bobPhase) * 0.05;
-      const baseY = 0.22 + bob;
+      const roll = Math.cos(timeSec * 3.8 + d.bobPhase) * (onPodium ? 0.08 : 0.05);
+      const baseY = d.y + bob;
 
       // Body
       _pos.set(d.x, baseY, d.z);
       _euler.set(roll, 0, pitch);
       _quat.setFromEuler(_euler);
-      _scale.set(1, 1, 1);
+      const duckScale = onPodium && d.podiumSlot === 1 ? 1.18 : 1.0;
+      _scale.set(duckScale, duckScale, duckScale);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedBodies.setMatrixAt(i, _mat4);
 
       // Tail
-      _pos.set(d.x - 0.74, baseY + 0.24, d.z);
+      _pos.set(d.x - 0.74 * duckScale, baseY + 0.24 * duckScale, d.z);
       _euler.set(roll, 0, pitch - 0.15);
       _quat.setFromEuler(_euler);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedTails.setMatrixAt(i, _mat4);
 
       // Head
-      _pos.set(d.x + 0.56, baseY + 0.52, d.z);
+      _pos.set(d.x + 0.56 * duckScale, baseY + 0.52 * duckScale, d.z);
       _euler.set(roll, 0, pitch * 0.6);
       _quat.setFromEuler(_euler);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedHeads.setMatrixAt(i, _mat4);
 
       // Beak
-      _pos.set(d.x + 0.94, baseY + 0.46, d.z);
+      _pos.set(d.x + 0.94 * duckScale, baseY + 0.46 * duckScale, d.z);
       _euler.set(roll, 0, pitch * 0.6);
       _quat.setFromEuler(_euler);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedBeaks.setMatrixAt(i, _mat4);
 
       // Racing Cap
-      _pos.set(d.x + 0.55, baseY + 0.8, d.z);
+      _pos.set(d.x + 0.55 * duckScale, baseY + 0.8 * duckScale, d.z);
       _euler.set(roll, 0, pitch * 0.5 - 0.08);
       _quat.setFromEuler(_euler);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedHats.setMatrixAt(i, _mat4);
 
       // Eyes (Left & Right)
-      _scale.set(1, 1, 1);
       _quat.identity();
-      _pos.set(d.x + 0.78, baseY + 0.61, d.z + 0.19);
+      _pos.set(d.x + 0.78 * duckScale, baseY + 0.61 * duckScale, d.z + 0.19 * duckScale);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedEyes.setMatrixAt(i * 2, _mat4);
 
-      _pos.set(d.x + 0.78, baseY + 0.61, d.z - 0.19);
+      _pos.set(d.x + 0.78 * duckScale, baseY + 0.61 * duckScale, d.z - 0.19 * duckScale);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedEyes.setMatrixAt(i * 2 + 1, _mat4);
 
       // Flapping Wings (Left & Right)
-      const flap = activeSwim
+      const flap = onPodium
+        ? Math.sin(timeSec * 15.5 + d.wingPhase) * 0.68
+        : activeSwim
         ? Math.sin(timeSec * 14.5 + d.wingPhase) * 0.58
         : Math.sin(timeSec * 2.5 + d.wingPhase) * 0.08;
 
-      _pos.set(d.x + 0.05, baseY + 0.16, d.z + 0.44);
+      _pos.set(d.x + 0.05 * duckScale, baseY + 0.16 * duckScale, d.z + 0.44 * duckScale);
       _euler.set(flap + 0.15, 0.18, pitch);
       _quat.setFromEuler(_euler);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedWings.setMatrixAt(i * 2, _mat4);
 
-      _pos.set(d.x + 0.05, baseY + 0.16, d.z - 0.44);
+      _pos.set(d.x + 0.05 * duckScale, baseY + 0.16 * duckScale, d.z - 0.44 * duckScale);
       _euler.set(-flap - 0.15, -0.18, pitch);
       _quat.setFromEuler(_euler);
       _mat4.compose(_pos, _quat, _scale);
       engine.instancedWings.setMatrixAt(i * 2 + 1, _mat4);
 
       // Floating Name Sprite
-      d.sprite.position.set(d.x, d.badgeBaseY + bob * 1.2, d.z);
+      const badgeY = onPodium ? baseY + 1.85 * duckScale : d.badgeBaseY + bob * 1.2;
+      d.sprite.position.set(d.x, badgeY, d.z);
     }
 
     engine.instancedBodies.instanceMatrix.needsUpdate = true;
@@ -965,29 +1101,37 @@ export const DuckRaceGame: React.FC = () => {
           '#include <common>',
           `#include <common>
            uniform float uTime;
-           varying float vWaveCrest;`
+           varying float vWaveCrest;
+           varying vec2 vRiverUv;`
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-           float w1 = sin(position.x * 0.42 - uTime * 3.1 + position.z * 0.28) * 0.11;
-           float w2 = cos(position.x * 0.24 - uTime * 2.1 - position.z * 0.46) * 0.08;
-           transformed.y += w1 + w2;
-           vWaveCrest = clamp((w1 + w2) * 3.2 + 0.5, 0.0, 1.0);`
+           float w1 = sin(position.x * 0.44 - uTime * 3.2 + position.z * 0.28) * 0.12;
+           float w2 = cos(position.x * 0.25 - uTime * 2.2 - position.z * 0.48) * 0.09;
+           float w3 = sin(position.x * 0.85 - uTime * 4.4 + position.z * 0.72) * 0.04;
+           transformed.y += w1 + w2 + w3;
+           vWaveCrest = clamp((w1 + w2 + w3) * 3.0 + 0.5, 0.0, 1.0);
+           vRiverUv = vec2(position.x * 0.18 - uTime * 1.35, position.z * 0.35);`
         );
 
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
           `#include <common>
-           varying float vWaveCrest;`
+           varying float vWaveCrest;
+           varying vec2 vRiverUv;`
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-           vec3 deepWater = vec3(0.02, 0.24, 0.42);
-           vec3 crestWater = vec3(0.14, 0.68, 0.88);
-           diffuseColor.rgb = mix(deepWater, crestWater, vWaveCrest);`
+           vec3 deepWater = vec3(0.02, 0.22, 0.40);
+           vec3 midWater = vec3(0.08, 0.56, 0.80);
+           vec3 crestFoam = vec3(0.55, 0.90, 1.0);
+           float rippleLine = sin(vRiverUv.x * 5.0 + sin(vRiverUv.y * 4.0)) * 0.5 + 0.5;
+           float shimmer = smoothstep(0.74, 0.98, vWaveCrest * 0.75 + rippleLine * 0.32);
+           diffuseColor.rgb = mix(deepWater, midWater, vWaveCrest);
+           diffuseColor.rgb = mix(diffuseColor.rgb, crestFoam, shimmer * 0.38);`
         );
     };
 
@@ -1151,6 +1295,8 @@ export const DuckRaceGame: React.FC = () => {
       const ducks = ducksRef.current;
       const courseLen = courseLengthRef.current;
       let maxDuckX = 0;
+      let secondDuckX = -100;
+      let leaderZ = 0;
       let currentLeader = ducks[0]?.name || '';
 
       // Advance race physics when active and not paused
@@ -1166,8 +1312,14 @@ export const DuckRaceGame: React.FC = () => {
           const d = ducks[i];
           if (d.finishedRank !== null) {
             // Gently coast past finish line
-            d.x += baseSpeed * 0.32 * dt;
-            if (d.x > maxDuckX) maxDuckX = d.x;
+            d.x += baseSpeed * 0.26 * dt;
+            if (d.x > maxDuckX) {
+              secondDuckX = maxDuckX;
+              maxDuckX = d.x;
+              leaderZ = d.z;
+            } else if (d.x > secondDuckX) {
+              secondDuckX = d.x;
+            }
             continue;
           }
 
@@ -1183,8 +1335,12 @@ export const DuckRaceGame: React.FC = () => {
           d.x += d.speed * dt;
 
           if (d.x > maxDuckX) {
+            secondDuckX = maxDuckX;
             maxDuckX = d.x;
+            leaderZ = d.z;
             currentLeader = d.name;
+          } else if (d.x > secondDuckX) {
+            secondDuckX = d.x;
           }
 
           // Spawn foam wake splashes behind swimming ducks
@@ -1208,8 +1364,42 @@ export const DuckRaceGame: React.FC = () => {
             finished.push(d.name);
             if (d.finishedRank === 1) {
               audioEngine.playSplash();
+              audioEngine.playQuack();
             }
           }
+        }
+
+        // Detect dramatic close overtakes & lead changes
+        const isTightDuel =
+          ducks.length >= 2 &&
+          maxDuckX > courseLen * 0.14 &&
+          finished.length === 0 &&
+          maxDuckX - secondDuckX < 3.4;
+
+        const leadChanged =
+          ducks.length >= 2 &&
+          maxDuckX > courseLen * 0.12 &&
+          finished.length === 0 &&
+          lastLeaderNameRef.current !== '' &&
+          currentLeader !== lastLeaderNameRef.current;
+
+        if (currentLeader) {
+          lastLeaderNameRef.current = currentLeader;
+        }
+
+        overtakeZoomRef.current = THREE.MathUtils.damp(
+          overtakeZoomRef.current,
+          isTightDuel || leadChanged ? 1 : 0,
+          isSoftwareGl ? 6 : 3.2,
+          dt
+        );
+
+        if ((leadChanged || (isTightDuel && maxDuckX > courseLen * 0.65)) && now - lastOvertakeSfxAtRef.current > 3600) {
+          lastOvertakeSfxAtRef.current = now;
+          audioEngine.playOvertakeDrama();
+          setOvertakeAlert(
+            leadChanged ? `OVERTAKE! ${currentLeader} takes the lead!` : `PHOTO FINISH DUEL!`
+          );
         }
 
         // Update foam pool particles
@@ -1259,16 +1449,69 @@ export const DuckRaceGame: React.FC = () => {
         if (finished.length >= neededFinishers || elapsedSecRef.current >= targetDur + 12) {
           isRacingRef.current = false;
           isPausedRef.current = false;
+          podiumPhaseRef.current = true;
+          overtakeZoomRef.current = 0;
+          audioEngine.stopRiverAmbience();
           setIsRacing(false);
           setIsPaused(false);
           setRemainingSec(0);
-          const champion = finished[0] || currentLeader;
-          if (finished.length > 0) setPodium([...finished.slice(0, 3)]);
+          setOvertakeAlert(null);
+
+          // Rank top 3 ducks (including fallback by furthest x if safety timeout hit)
+          const sortedTop = [...ducks]
+            .sort((a, b) => {
+              if (a.finishedRank !== null && b.finishedRank !== null) {
+                return a.finishedRank - b.finishedRank;
+              }
+              if (a.finishedRank !== null) return -1;
+              if (b.finishedRank !== null) return 1;
+              return b.x - a.x;
+            })
+            .slice(0, 3);
+
+          const podiumNames = sortedTop.map((d, idx) => {
+            d.podiumSlot = (idx + 1) as 1 | 2 | 3;
+            return d.name;
+          });
+
+          setPodium(podiumNames);
+          setCameraPreset('podium');
+          cameraPresetRef.current = 'podium';
+
+          const champion = podiumNames[0] || currentLeader;
           if (champion) {
-            setWinner(champion);
+            if (winnerTimeoutRef.current !== null) {
+              window.clearTimeout(winnerTimeoutRef.current);
+            }
+            // Showcase the live 3D Finish-Line Podium for 1.3s before popping WinnerModal + trumpet fanfare
+            winnerTimeoutRef.current = window.setTimeout(() => {
+              setWinner(champion);
+              winnerTimeoutRef.current = null;
+            }, 1300);
+          }
+        }
+      } else if (podiumPhaseRef.current) {
+        // Animate Top 3 ducks smoothly onto their 3D Finish-Line Podium pedestals!
+        const podiumX = courseLen + 9.2;
+        const dampP = isSoftwareGl ? 10 : 5.2;
+        for (let i = 0; i < ducks.length; i++) {
+          const d = ducks[i];
+          if (d.podiumSlot === 1) {
+            d.x = THREE.MathUtils.damp(d.x, podiumX, dampP, dt);
+            d.y = THREE.MathUtils.damp(d.y, 2.88, dampP, dt);
+            d.z = THREE.MathUtils.damp(d.z, 0, dampP, dt);
+          } else if (d.podiumSlot === 2) {
+            d.x = THREE.MathUtils.damp(d.x, podiumX, dampP, dt);
+            d.y = THREE.MathUtils.damp(d.y, 2.15, dampP, dt);
+            d.z = THREE.MathUtils.damp(d.z, -2.85, dampP, dt);
+          } else if (d.podiumSlot === 3) {
+            d.x = THREE.MathUtils.damp(d.x, podiumX, dampP, dt);
+            d.y = THREE.MathUtils.damp(d.y, 1.7, dampP, dt);
+            d.z = THREE.MathUtils.damp(d.z, 2.85, dampP, dt);
           }
         }
       } else {
+        overtakeZoomRef.current = THREE.MathUtils.damp(overtakeZoomRef.current, 0, 4, dt);
         // Idle track leader scan
         for (let i = 0; i < ducks.length; i++) {
           if (ducks[i].x > maxDuckX) maxDuckX = ducks[i].x;
@@ -1278,18 +1521,33 @@ export const DuckRaceGame: React.FC = () => {
       // Sync 3D Duck Matrices & Name Sprites
       syncDuckMatrices(engine, ambientTime);
 
-      // Smooth Exponential Camera Preset Tracking
+      // Smooth Exponential Camera Preset Tracking (+ Overtake Zoom & 3D Podium Hero View)
       const preset = cameraPresetRef.current;
       const clampedLeaderX = Math.min(maxDuckX, courseLen + 4);
-      if (preset === 'leader') {
-        _camTargetPos.set(clampedLeaderX - 10.5, 7.2, 13.5);
-        _camTargetLook.set(clampedLeaderX + 5.5, 1.1, 0);
+      const zoomT = overtakeZoomRef.current;
+
+      if (preset === 'podium' || podiumPhaseRef.current) {
+        const podiumX = courseLen + 9.2;
+        const orbitAngle = Math.sin(ambientTime * 0.55) * 0.22;
+        _camTargetPos.set(
+          podiumX + 10.2 * Math.cos(orbitAngle),
+          5.3,
+          10.2 * Math.sin(orbitAngle) + 1.8
+        );
+        _camTargetLook.set(podiumX - 0.8, 2.2, 0);
+      } else if (preset === 'leader') {
+        _camTargetPos.set(
+          clampedLeaderX - THREE.MathUtils.lerp(10.5, 7.6, zoomT),
+          THREE.MathUtils.lerp(7.2, 5.1, zoomT),
+          THREE.MathUtils.lerp(13.5, 9.2, zoomT) + leaderZ * 0.3 * zoomT
+        );
+        _camTargetLook.set(clampedLeaderX + THREE.MathUtils.lerp(5.5, 2.4, zoomT), 1.15, leaderZ * 0.45 * zoomT);
       } else if (preset === 'side') {
         _camTargetPos.set(clampedLeaderX + 1.5, 10.5, 22.0);
         _camTargetLook.set(clampedLeaderX + 2.5, 0.9, 0);
       } else {
         // 'finish' camera looking back down river through finish arch
-        _camTargetPos.set(courseLen + 13.5, 5.2, 9.5);
+        _camTargetPos.set(courseLen + 14.5, 5.4, 9.5);
         _camTargetLook.set(Math.max(courseLen - 22, clampedLeaderX - 2), 1.2, 0);
       }
 
@@ -1320,6 +1578,11 @@ export const DuckRaceGame: React.FC = () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      if (winnerTimeoutRef.current !== null) {
+        window.clearTimeout(winnerTimeoutRef.current);
+        winnerTimeoutRef.current = null;
+      }
+      audioEngine.stopRiverAmbience();
       window.removeEventListener('resize', handleResize);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
@@ -1365,8 +1628,16 @@ export const DuckRaceGame: React.FC = () => {
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
+    if (winnerTimeoutRef.current !== null) {
+      window.clearTimeout(winnerTimeoutRef.current);
+      winnerTimeoutRef.current = null;
+    }
+    audioEngine.stopRiverAmbience();
     isRacingRef.current = false;
     isPausedRef.current = false;
+    podiumPhaseRef.current = false;
+    overtakeZoomRef.current = 0;
+    lastLeaderNameRef.current = '';
     elapsedSecRef.current = 0;
     finishedOrderRef.current = [];
     setIsRacing(false);
@@ -1374,16 +1645,32 @@ export const DuckRaceGame: React.FC = () => {
     setRemainingSec(null);
     setPodium([]);
     setLeaderName('');
+    setOvertakeAlert(null);
 
     rebuildSceneryAndFinish(engine, activeDurationMeta.courseLength, participants.length);
     rebuildDuckFleet(engine, participants, activeDurationMeta.courseLength);
     syncDuckMatrices(engine, 0);
   }, [participants, activeDurationMeta, rebuildSceneryAndFinish, rebuildDuckFleet, syncDuckMatrices]);
 
+  // Clear overtake alert toast after 2.6s
+  useEffect(() => {
+    if (!overtakeAlert) return;
+    const id = window.setTimeout(() => setOvertakeAlert(null), 2600);
+    return () => window.clearTimeout(id);
+  }, [overtakeAlert]);
+
   const resetRace = useCallback(() => {
     const engine = engineRef.current;
+    if (winnerTimeoutRef.current !== null) {
+      window.clearTimeout(winnerTimeoutRef.current);
+      winnerTimeoutRef.current = null;
+    }
+    audioEngine.stopRiverAmbience();
     isRacingRef.current = false;
     isPausedRef.current = false;
+    podiumPhaseRef.current = false;
+    overtakeZoomRef.current = 0;
+    lastLeaderNameRef.current = '';
     elapsedSecRef.current = 0;
     finishedOrderRef.current = [];
     setIsRacing(false);
@@ -1392,6 +1679,9 @@ export const DuckRaceGame: React.FC = () => {
     setWinner(null);
     setPodium([]);
     setLeaderName('');
+    setOvertakeAlert(null);
+    setCameraPreset('leader');
+    cameraPresetRef.current = 'leader';
 
     if (engine) {
       rebuildDuckFleet(engine, participants, activeDurationMeta.courseLength);
@@ -1414,14 +1704,26 @@ export const DuckRaceGame: React.FC = () => {
     const engine = engineRef.current;
     if (!engine) return;
 
+    if (winnerTimeoutRef.current !== null) {
+      window.clearTimeout(winnerTimeoutRef.current);
+      winnerTimeoutRef.current = null;
+    }
+
+    podiumPhaseRef.current = false;
+    overtakeZoomRef.current = 0;
+    lastLeaderNameRef.current = '';
+    lastOvertakeSfxAtRef.current = 0;
     rebuildDuckFleet(engine, participants, activeDurationMeta.courseLength);
     elapsedSecRef.current = 0;
     finishedOrderRef.current = [];
     lastQuackAtRef.current = performance.now();
     lastUiSyncAtRef.current = 0;
 
+    setCameraPreset('leader');
+    cameraPresetRef.current = 'leader';
     setPodium([]);
     setWinner(null);
+    setOvertakeAlert(null);
     setLeaderName(participants[0] || '');
     setRemainingSec(activeDurationMeta.value);
     setIsPaused(false);
@@ -1432,6 +1734,7 @@ export const DuckRaceGame: React.FC = () => {
 
     audioEngine.playQuack();
     audioEngine.playSplash();
+    audioEngine.startRiverAmbience();
   }, [participants, activeDurationMeta, rebuildDuckFleet]);
 
   const togglePause = useCallback(() => {
@@ -1439,6 +1742,11 @@ export const DuckRaceGame: React.FC = () => {
     const nextPaused = !isPausedRef.current;
     isPausedRef.current = nextPaused;
     setIsPaused(nextPaused);
+    if (nextPaused) {
+      audioEngine.stopRiverAmbience();
+    } else {
+      audioEngine.startRiverAmbience();
+    }
   }, []);
 
   const stopRace = useCallback(() => {
@@ -1569,10 +1877,15 @@ export const DuckRaceGame: React.FC = () => {
           participants.length === 0 ? 'hidden' : 'block'
         }`}
       >
-        <div ref={mountRef} className="w-full h-[420px] sm:h-[460px]" />
+        <div
+          ref={mountRef}
+          className={`w-full ${
+            fullBoardMode ? 'h-[calc(100vh-170px)] min-h-[480px]' : 'h-[420px] sm:h-[460px]'
+          }`}
+        />
 
         {/* Static Channel Finish Badge (solid bg, zero backdrop-filter over WebGL) */}
-        <div className="absolute top-3 left-3 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#090B14]/90 border border-[#F5B800]/50 pointer-events-none">
+        <div className="absolute top-3 left-3 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#090B14]/92 border border-[#F5B800]/50 pointer-events-none">
           <Flag className="w-3.5 h-3.5 text-[#FF0033]" />
           <img
             src={hubConfig.avatarUrl}
@@ -1583,14 +1896,27 @@ export const DuckRaceGame: React.FC = () => {
           <span className="text-[11px] font-bold text-white">{hubConfig.channelName}</span>
         </div>
 
+        {/* Live Overtake / Photo-Finish Callout (solid bg, no backdrop-filter) */}
+        {overtakeAlert && (
+          <div className="absolute top-3 right-3 px-3.5 py-1.5 rounded-xl bg-[#FF0033] border border-[#F5B800] text-white text-xs font-extrabold tracking-wide shadow-[0_0_24px_rgba(255,0,51,0.55)] pointer-events-none animate-bounce">
+            {overtakeAlert}
+          </div>
+        )}
+
         {/* Bottom-Center 3D Camera Angle Switcher Dock (solid bg, no backdrop-filter) */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#090B14]/92 border border-white/15 shadow-lg max-w-[95vw] overflow-x-auto">
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#090B14]/94 border border-white/15 shadow-lg max-w-[95vw] overflow-x-auto">
           <Camera className="w-3.5 h-3.5 text-[#06B6D4] shrink-0 ml-1" />
           {CAMERA_PRESETS.map((cam) => (
             <button
               key={cam.id}
               type="button"
-              onClick={() => setCameraPreset(cam.id)}
+              onClick={() => {
+                setCameraPreset(cam.id);
+                cameraPresetRef.current = cam.id;
+                if (cam.id !== 'podium') {
+                  podiumPhaseRef.current = false;
+                }
+              }}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                 cameraPreset === cam.id
                   ? 'bg-[#F5B800] text-slate-950'
@@ -1652,7 +1978,10 @@ export const DuckRaceGame: React.FC = () => {
 
       <WinnerModal
         winner={winner}
+        gameId="duck"
         gameLabel="Duck Race"
+        fanfareStyle="trumpet"
+        subtitle={podium.length > 1 ? `2nd: ${podium[1]}${podium[2] ? ` • 3rd: ${podium[2]}` : ''}` : undefined}
         onClose={handleCloseModal}
         onRemoveWinner={(name) => removeParticipantByName(name)}
       />
