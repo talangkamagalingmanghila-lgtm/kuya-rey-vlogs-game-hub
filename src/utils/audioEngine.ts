@@ -377,6 +377,53 @@ class WebAudioEngine {
   }
 
   /**
+   * Bright harmonic Plinko peg chime scaled across pentatonic steps.
+   */
+  public playPegChime(pitchStep = 0) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+    const freq = scale[Math.abs(pitchStep) % scale.length];
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.015, now + 0.08);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.14 * this.sfxVolume, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  /**
+   * Crisp rising synth shimmer when the dropping ball enters a recycle portal bumper.
+   */
+  public playPortalWhoosh() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(920, now + 0.22);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.14 * this.sfxVolume, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
+  /**
    * Rising suspense shimmer tone during the final wheel deceleration zoom.
    */
   public playSuspenseRise(progress01 = 0.5) {

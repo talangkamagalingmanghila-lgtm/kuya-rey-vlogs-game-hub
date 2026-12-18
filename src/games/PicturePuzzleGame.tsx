@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlarmClock,
+  ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
+  FolderPlus,
   Grid3X3,
   ImagePlus,
   Loader2,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Shuffle,
   Sparkles,
@@ -21,6 +26,14 @@ import {
   BuiltInPuzzleCategory,
 } from '../data/picturePuzzleBank';
 import { renderBuiltInPuzzleImage } from '../utils/picturePuzzleRenderer';
+import {
+  compressCustomPuzzleImage,
+  CustomPuzzleCategory,
+  CustomPuzzleItem,
+  deleteCustomPicture,
+  getAllCustomPictures,
+  saveCustomPicture,
+} from '../utils/customPuzzleBankDb';
 import { STORAGE_KEYS, useHub } from '../context/HubContext';
 import { PicturePuzzleSavedState } from '../types';
 import { audioEngine } from '../utils/audioEngine';
@@ -130,10 +143,14 @@ export const PicturePuzzleGame: React.FC = () => {
   const initial = initialRef.current;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const customFileInputRef = useRef<HTMLInputElement | null>(null);
+  const bankSectionRef = useRef<HTMLDivElement | null>(null);
   const lastHandledNonceRef = useRef<number>(0);
   const lastResetNonceRef = useRef<number>(resetNonce);
   const playedBuiltInIdsRef = useRef<Set<string>>(new Set());
+  const playedCustomIdsRef = useRef<Set<string>>(new Set());
   const activeBuiltInIdRef = useRef<string | null>(null);
+  const activeCustomIdRef = useRef<string | null>(null);
   const builtInReqIdRef = useRef<number>(0);
 
   const [imageDataUrl, setImageDataUrl] = useState<string>(initial.imageDataUrl);
@@ -143,9 +160,26 @@ export const PicturePuzzleGame: React.FC = () => {
   const [duration, setDuration] = useState<DurationOption>(initial.duration);
   const [revealedTiles, setRevealedTiles] = useState<number[]>(initial.revealedTiles);
   const [answerRevealed, setAnswerRevealed] = useState<boolean>(initial.answerRevealed);
+  const [timedOut, setTimedOut] = useState<boolean>(false);
 
   const [builtInCategory, setBuiltInCategory] = useState<BuiltInPuzzleCategory>('All');
   const [loadingBuiltIn, setLoadingBuiltIn] = useState<boolean>(false);
+  const [mixCustomAndBuiltIn, setMixCustomAndBuiltIn] = useState<boolean>(false);
+  const [queueStatusNote, setQueueStatusNote] = useState<string>('');
+  const [playedCustomCountTick, setPlayedCustomCountTick] = useState<number>(0);
+
+  // Custom Picture Bank (IndexedDB)
+  const [customPictures, setCustomPictures] = useState<CustomPuzzleItem[]>([]);
+  const [bankOpen, setBankOpen] = useState<boolean>(false);
+  const [bankLoading, setBankLoading] = useState<boolean>(true);
+  const [bankFilter, setBankFilter] = useState<BuiltInPuzzleCategory>('All');
+  const [draftImageDataUrl, setDraftImageDataUrl] = useState<string>('');
+  const [draftAnswer, setDraftAnswer] = useState<string>('');
+  const [draftCategory, setDraftCategory] = useState<CustomPuzzleCategory>('Artista');
+  const [draftSaving, setDraftSaving] = useState<boolean>(false);
+  const [draftCompressing, setDraftCompressing] = useState<boolean>(false);
+  const [draftFeedback, setDraftFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
   const [timeLeft, setTimeLeft] = useState<number>(initial.duration);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [hostPeek, setHostPeek] = useState<boolean>(false);
@@ -163,7 +197,27 @@ export const PicturePuzzleGame: React.FC = () => {
   const revealedSet = useMemo(() => new Set(revealedTiles), [revealedTiles]);
   const allTilesRevealed = revealedTiles.length >= totalTiles;
 
-  // Persist puzzle photo & round progress cleanly in isolated key
+  // Hydrate saved Custom Picture Bank from IndexedDB
+  useEffect(() => {
+    let active = true;
+    void getAllCustomPictures()
+      .then((items) => {
+        if (!active) return;
+        setCustomPictures(items);
+      })
+      .catch(() => {
+        if (!active) return;
+        setCustomPictures([]);
+      })
+      .finally(() => {
+        if (active) setBankLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist active puzzle photo & round progress cleanly in isolated key
   useEffect(() => {
     try {
       const payload: PicturePuzzleSavedState = {
@@ -186,10 +240,14 @@ export const PicturePuzzleGame: React.FC = () => {
     if (resetNonce === lastResetNonceRef.current) return;
     lastResetNonceRef.current = resetNonce;
     playedBuiltInIdsRef.current.clear();
+    playedCustomIdsRef.current.clear();
     activeBuiltInIdRef.current = null;
+    activeCustomIdRef.current = null;
     builtInReqIdRef.current += 1;
     setBuiltInCategory('All');
     setLoadingBuiltIn(false);
+    setQueueStatusNote('');
+    setPlayedCustomCountTick((n) => n + 1);
     setImageDataUrl('');
     setSecretAnswer('');
     setCategoryClue('');
@@ -197,6 +255,7 @@ export const PicturePuzzleGame: React.FC = () => {
     setDuration(60);
     setRevealedTiles([]);
     setAnswerRevealed(false);
+    setTimedOut(false);
     setTimeLeft(60);
     setIsPlaying(false);
     setHostPeek(false);
@@ -211,8 +270,6 @@ export const PicturePuzzleGame: React.FC = () => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           window.clearInterval(id);
-          setIsPlaying(false);
-          audioEngine.playDrumroll();
           return 0;
         }
         if (prev <= 11) {
@@ -223,6 +280,16 @@ export const PicturePuzzleGame: React.FC = () => {
     }, 1000);
     return () => window.clearInterval(id);
   }, [isPlaying, imageDataUrl]);
+
+  // Automatic Reveal at 0s (Time's Up): Buzzer + Flip Open All Remaining Tiles + Reveal Answer Banner
+  useEffect(() => {
+    if (!isPlaying || timeLeft !== 0 || !imageDataUrl) return;
+    setIsPlaying(false);
+    setTimedOut(true);
+    setAnswerRevealed(true);
+    setRevealedTiles(Array.from({ length: totalTiles }, (_, i) => i));
+    audioEngine.playBuzzer();
+  }, [isPlaying, timeLeft, imageDataUrl, totalTiles]);
 
   // Slow, Paced Random Tile Reveal (~1.7s on 6x6 @ 60s, scaled smoothly for grid/duration)
   const revealIntervalMs = useMemo(() => {
@@ -239,20 +306,38 @@ export const PicturePuzzleGame: React.FC = () => {
           if (!currentSet.has(i)) hidden.push(i);
         }
         if (hidden.length === 0) {
-          setIsPlaying(false);
           return prev;
         }
         const picked = hidden[Math.floor(Math.random() * hidden.length)];
         audioEngine.playTileClick();
-        const next = [...prev, picked];
-        if (next.length >= totalTiles) {
-          setIsPlaying(false);
-        }
-        return next;
+        return [...prev, picked];
       });
     }, revealIntervalMs);
     return () => window.clearInterval(id);
   }, [isPlaying, imageDataUrl, totalTiles, revealIntervalMs]);
+
+  const loadCustomItemOntoBoard = useCallback(
+    (item: CustomPuzzleItem, note = '') => {
+      activeCustomIdRef.current = item.id;
+      activeBuiltInIdRef.current = null;
+      playedCustomIdsRef.current.add(item.id);
+      setPlayedCustomCountTick((n) => n + 1);
+      setImageDataUrl(item.imageDataUrl);
+      setCategoryClue(`Category: ${item.category}`);
+      setSecretAnswer(item.answer);
+      setRevealedTiles([]);
+      setAnswerRevealed(false);
+      setTimedOut(false);
+      setHostPeek(false);
+      setIsPlaying(false);
+      setTimeLeft(duration);
+      setCelebration(null);
+      setUploadError('');
+      setQueueStatusNote(note);
+      audioEngine.playBrushPop(1.12);
+    },
+    [duration]
+  );
 
   const handleUploadFile = async (file: File | undefined) => {
     if (!file) return;
@@ -264,40 +349,72 @@ export const PicturePuzzleGame: React.FC = () => {
     try {
       const compressed = await compressImageFile(file);
       activeBuiltInIdRef.current = null;
+      activeCustomIdRef.current = null;
       setImageDataUrl(compressed);
       setRevealedTiles([]);
       setAnswerRevealed(false);
+      setTimedOut(false);
       setHostPeek(false);
       setIsPlaying(false);
       setTimeLeft(duration);
+      setQueueStatusNote('');
       audioEngine.playBrushPop(1.12);
     } catch {
       setUploadError('Could not load that image. Please try another photo.');
     }
   };
 
-  const handleLoadBuiltInPicture = useCallback(
+  const handleNextPuzzle = useCallback(
     async (overrideCategory?: BuiltInPuzzleCategory) => {
       const targetCategory = overrideCategory ?? builtInCategory;
-      const pool =
+
+      const customPool =
+        targetCategory === 'All'
+          ? customPictures
+          : customPictures.filter((item) => item.category === targetCategory);
+      const unplayedCustom = customPool.filter((item) => !playedCustomIdsRef.current.has(item.id));
+
+      const builtInPool =
         targetCategory === 'All'
           ? BUILT_IN_PUZZLE_BANK
           : BUILT_IN_PUZZLE_BANK.filter((item) => item.category === targetCategory);
-      if (pool.length === 0) return;
+      let unplayedBuiltIn = builtInPool.filter((item) => !playedBuiltInIdsRef.current.has(item.id));
 
-      let candidates = pool.filter((item) => !playedBuiltInIdsRef.current.has(item.id));
-      if (candidates.length === 0) {
-        // Reset deduplication for this category pool once all items have been played
-        for (const item of pool) {
-          playedBuiltInIdsRef.current.delete(item.id);
-        }
-        candidates =
-          pool.length > 1
-            ? pool.filter((item) => item.id !== activeBuiltInIdRef.current)
-            : pool;
+      // Decide whether to draw from Custom Bank or Built-in Gallery
+      let pickCustom = false;
+      if (mixCustomAndBuiltIn && unplayedCustom.length > 0 && unplayedBuiltIn.length > 0) {
+        const total = unplayedCustom.length + unplayedBuiltIn.length;
+        pickCustom = Math.random() < unplayedCustom.length / total;
+      } else if (unplayedCustom.length > 0) {
+        // Default confirmed workflow: prioritize custom saved photos first in sequence
+        pickCustom = true;
       }
 
-      const picked = candidates[Math.floor(Math.random() * candidates.length)];
+      if (pickCustom && unplayedCustom.length > 0) {
+        const nextCustom = unplayedCustom[0];
+        const remainingAfter = unplayedCustom.length - 1;
+        loadCustomItemOntoBoard(
+          nextCustom,
+          `Custom Bank (${customPool.length - remainingAfter}/${customPool.length} in ${
+            targetCategory === 'All' ? 'All' : targetCategory
+          })`
+        );
+        return;
+      }
+
+      if (builtInPool.length === 0) return;
+
+      if (unplayedBuiltIn.length === 0) {
+        for (const item of builtInPool) {
+          playedBuiltInIdsRef.current.delete(item.id);
+        }
+        unplayedBuiltIn =
+          builtInPool.length > 1
+            ? builtInPool.filter((item) => item.id !== activeBuiltInIdRef.current)
+            : builtInPool;
+      }
+
+      const picked = unplayedBuiltIn[Math.floor(Math.random() * unplayedBuiltIn.length)];
       const reqId = ++builtInReqIdRef.current;
       setLoadingBuiltIn(true);
       setUploadError('');
@@ -311,16 +428,23 @@ export const PicturePuzzleGame: React.FC = () => {
         }
 
         activeBuiltInIdRef.current = picked.id;
+        activeCustomIdRef.current = null;
         playedBuiltInIdsRef.current.add(picked.id);
         setImageDataUrl(renderedDataUrl);
         setCategoryClue(picked.clueLabel);
         setSecretAnswer(picked.name);
         setRevealedTiles([]);
         setAnswerRevealed(false);
+        setTimedOut(false);
         setHostPeek(false);
         setIsPlaying(false);
         setTimeLeft(duration);
         setCelebration(null);
+        setQueueStatusNote(
+          customPool.length > 0
+            ? 'All saved custom photos in this category played — using Built-in Gallery'
+            : ''
+        );
         audioEngine.playBrushPop(1.12);
       } catch {
         if (reqId === builtInReqIdRef.current) {
@@ -332,13 +456,90 @@ export const PicturePuzzleGame: React.FC = () => {
         }
       }
     },
-    [builtInCategory, duration]
+    [builtInCategory, customPictures, duration, loadCustomItemOntoBoard, mixCustomAndBuiltIn]
   );
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     void handleUploadFile(file);
     e.target.value = '';
+  };
+
+  const handleSelectCustomBankFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setDraftFeedback({ type: 'error', text: 'Please select a valid image (PNG, JPG, WebP).' });
+      return;
+    }
+    setDraftCompressing(true);
+    setDraftFeedback(null);
+    try {
+      const compressed = await compressCustomPuzzleImage(file, 900);
+      setDraftImageDataUrl(compressed);
+    } catch {
+      setDraftFeedback({ type: 'error', text: 'Could not process image. Try another photo.' });
+    } finally {
+      setDraftCompressing(false);
+    }
+  };
+
+  const handleSaveCustomToBank = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftImageDataUrl) {
+      setDraftFeedback({ type: 'error', text: 'Please choose a photo file first.' });
+      return;
+    }
+    const cleanAnswer = draftAnswer.trim();
+    if (!cleanAnswer) {
+      setDraftFeedback({ type: 'error', text: 'Answer / Pangalan is required.' });
+      return;
+    }
+
+    setDraftSaving(true);
+    setDraftFeedback(null);
+    try {
+      const saved = await saveCustomPicture({
+        answer: cleanAnswer,
+        category: draftCategory,
+        imageDataUrl: draftImageDataUrl,
+      });
+      setCustomPictures((prev) => [...prev, saved]);
+      setDraftImageDataUrl('');
+      setDraftAnswer('');
+      setDraftFeedback({
+        type: 'success',
+        text: `Saved "${saved.answer}" to ${saved.category} list!`,
+      });
+      audioEngine.playConfirmChime();
+    } catch {
+      setDraftFeedback({
+        type: 'error',
+        text: 'Could not save to browser storage. Please try again.',
+      });
+    } finally {
+      setDraftSaving(false);
+    }
+  };
+
+  const handleDeleteCustomFromBank = async (id: string) => {
+    try {
+      await deleteCustomPicture(id);
+      setCustomPictures((prev) => prev.filter((item) => item.id !== id));
+      playedCustomIdsRef.current.delete(id);
+      setPlayedCustomCountTick((n) => n + 1);
+      audioEngine.playBrushPop(0.88);
+    } catch {
+      setDraftFeedback({ type: 'error', text: 'Failed to delete saved photo.' });
+    }
+  };
+
+  const handleResetCustomQueue = () => {
+    playedCustomIdsRef.current.clear();
+    setPlayedCustomCountTick((n) => n + 1);
+    setQueueStatusNote('Custom queue order reset from #1');
+    audioEngine.playBrushPop(1.08);
   };
 
   const handleStartPuzzle = useCallback(() => {
@@ -355,6 +556,7 @@ export const PicturePuzzleGame: React.FC = () => {
     if (timeLeft <= 0) {
       setTimeLeft(duration);
     }
+    setTimedOut(false);
     setIsPlaying(true);
     audioEngine.playBrushPop(1.15);
   }, [imageDataUrl, isPlaying, revealedTiles.length, totalTiles, timeLeft, duration]);
@@ -382,6 +584,7 @@ export const PicturePuzzleGame: React.FC = () => {
     const allIndices = Array.from({ length: totalTiles }, (_, i) => i);
     setRevealedTiles(allIndices);
     setAnswerRevealed(true);
+    setTimedOut(false);
     setIsPlaying(false);
     audioEngine.playDingDongFanfare();
   }, [totalTiles]);
@@ -446,12 +649,13 @@ export const PicturePuzzleGame: React.FC = () => {
     [revealAllTilesAndFanfare, secretAnswer, categoryClue]
   );
 
-  // NEW GAME: Keep current photo, cleanly re-cover all tiles, reset timer & reveal state
+  // NEW GAME (Replay Same Photo): Keep current photo, cleanly re-cover all tiles, reset timer & reveal state
   const handleNewGame = useCallback(() => {
     setCelebration(null);
     setIsPlaying(false);
     setRevealedTiles([]);
     setAnswerRevealed(false);
+    setTimedOut(false);
     setHostPeek(false);
     setTimeLeft(duration);
     audioEngine.playBrushPop(1.08);
@@ -462,8 +666,10 @@ export const PicturePuzzleGame: React.FC = () => {
     setImageDataUrl('');
     setRevealedTiles([]);
     setAnswerRevealed(false);
+    setTimedOut(false);
     setHostPeek(false);
     setTimeLeft(duration);
+    setQueueStatusNote('');
     audioEngine.playBrushPop(0.85);
   };
 
@@ -478,17 +684,54 @@ export const PicturePuzzleGame: React.FC = () => {
     }
   }, [gameStartSignal, handleStartPuzzle]);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<BuiltInPuzzleCategory, number> = {
+      All: customPictures.length,
+      Hayop: 0,
+      Bagay: 0,
+      Lugar: 0,
+      Artista: 0,
+    };
+    for (const item of customPictures) {
+      counts[item.category] += 1;
+    }
+    return counts;
+  }, [customPictures]);
+
+  const filteredCustomPictures = useMemo(() => {
+    if (bankFilter === 'All') return customPictures;
+    return customPictures.filter((item) => item.category === bankFilter);
+  }, [customPictures, bankFilter]);
+
+  // Trigger re-evaluation of played count when queue updates
+  const activeCategoryCustomTotal = categoryCounts[builtInCategory];
+  const activeCategoryCustomUnplayed = useMemo(() => {
+    void playedCustomCountTick;
+    const pool =
+      builtInCategory === 'All'
+        ? customPictures
+        : customPictures.filter((item) => item.category === builtInCategory);
+    return pool.filter((item) => !playedCustomIdsRef.current.has(item.id)).length;
+  }, [builtInCategory, customPictures, playedCustomCountTick]);
+
   const gridColsClass =
     gridSize === 4 ? 'grid-cols-4' : gridSize === 8 ? 'grid-cols-8' : 'grid-cols-6';
 
   return (
     <div className="flex flex-col gap-3.5 h-full">
-      {/* Hidden File Input */}
+      {/* Hidden File Inputs */}
       <input
         ref={fileInputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp,image/gif,image/*"
         onChange={handleFileInputChange}
+        className="hidden"
+      />
+      <input
+        ref={customFileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/*"
+        onChange={handleSelectCustomBankFile}
         className="hidden"
       />
 
@@ -516,6 +759,7 @@ export const PicturePuzzleGame: React.FC = () => {
                   setGridSize(opt.size);
                   setRevealedTiles([]);
                   setAnswerRevealed(false);
+                  setTimedOut(false);
                   audioEngine.playBrushPop(1.04);
                 }}
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
@@ -529,13 +773,13 @@ export const PicturePuzzleGame: React.FC = () => {
             ))}
           </div>
 
-          {/* Built-in Gallery Category Selector & Randomizer */}
+          {/* Category Selector & NEXT PUZZLE Queue Button (Prioritizes Custom Saved Bank) */}
           <div className="flex flex-wrap items-center gap-1.5 bg-[#090B14]/90 border border-[#F5B800]/35 rounded-xl p-1">
             <select
               value={builtInCategory}
               disabled={loadingBuiltIn}
               onChange={(e) => setBuiltInCategory(e.target.value as BuiltInPuzzleCategory)}
-              aria-label="Built-in Picture Category"
+              aria-label="Puzzle Category"
               className="min-h-[34px] rounded-lg bg-[#121933] border border-white/10 focus:border-[#F5B800] focus:outline-none px-2.5 py-1 text-xs font-bold text-slate-100 cursor-pointer disabled:opacity-50"
             >
               {BUILT_IN_PUZZLE_CATEGORIES.map((cat) => (
@@ -548,8 +792,8 @@ export const PicturePuzzleGame: React.FC = () => {
             <button
               type="button"
               disabled={loadingBuiltIn}
-              onClick={() => void handleLoadBuiltInPicture()}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#F5B800] to-[#F97316] hover:brightness-110 disabled:opacity-55 text-slate-950 text-xs font-black transition-all cursor-pointer whitespace-nowrap"
+              onClick={() => void handleNextPuzzle()}
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#F5B800] to-[#F97316] hover:brightness-110 disabled:opacity-55 text-slate-950 text-xs font-black transition-all cursor-pointer whitespace-nowrap"
             >
               {loadingBuiltIn ? (
                 <>
@@ -559,20 +803,20 @@ export const PicturePuzzleGame: React.FC = () => {
               ) : (
                 <>
                   <Shuffle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{imageDataUrl ? 'Next Random Picture' : 'Load Built-in Picture'}</span>
+                  <span>{imageDataUrl ? 'NEXT PUZZLE' : 'Load Next Puzzle'}</span>
                 </>
               )}
             </button>
           </div>
 
-          {/* Upload / Change Picture */}
+          {/* Quick Single Photo Upload */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#161E38] hover:bg-[#1E2A4D] border border-[#06B6D4]/50 text-[#67E8F9] text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
           >
             <Upload className="w-4 h-4 shrink-0" />
-            <span>{imageDataUrl ? 'Change Photo' : 'Upload Picture'}</span>
+            <span>{imageDataUrl ? 'Quick Upload' : 'Upload Picture'}</span>
           </button>
 
           {/* START / PAUSE PUZZLE */}
@@ -599,10 +843,11 @@ export const PicturePuzzleGame: React.FC = () => {
             )}
           </button>
 
-          {/* Prominent NEW GAME Button (Keeps current photo, re-covers all tiles) */}
+          {/* Prominent NEW GAME Button (Replay Same Photo — re-covers tiles cleanly) */}
           <button
             type="button"
             onClick={handleNewGame}
+            title="Replay same photo (re-cover tiles & reset timer)"
             className="min-h-[42px] inline-flex items-center gap-2 px-4 sm:px-5 py-2 rounded-xl bg-gradient-to-r from-[#10B981] to-[#22C55E] hover:brightness-110 text-slate-950 text-xs sm:text-sm font-black tracking-wide shadow-[0_0_22px_rgba(16,185,129,0.45)] transition-all cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-4 h-4 shrink-0 stroke-[2.5]" />
@@ -711,29 +956,66 @@ export const PicturePuzzleGame: React.FC = () => {
             </div>
           </div>
 
-          {/* Clue / Revealed Answer Banner */}
-          {(categoryClue.trim() || answerRevealed || hostPeek) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-xl bg-[#090B14]/85 border border-white/10">
+          {/* Clue / Revealed Answer / Time's Up Banner */}
+          {(categoryClue.trim() || answerRevealed || hostPeek || timedOut || queueStatusNote) && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border transition-colors ${
+                timedOut
+                  ? 'bg-gradient-to-r from-[#FF0033]/25 via-[#F5B800]/15 to-[#FF0033]/25 border-[#FF0033]/65'
+                  : 'bg-[#090B14]/85 border-white/10'
+              }`}
+            >
               <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
-                {categoryClue.trim() && (
+                {timedOut && (
+                  <span className="inline-flex items-center gap-1.5 font-display text-sm sm:text-base font-black text-[#FF4D6D] uppercase tracking-wide">
+                    <AlarmClock className="w-4 h-4 shrink-0" />
+                    <span>
+                      TIME&apos;S UP!
+                      {secretAnswer.trim() ? ` Sagot: ${secretAnswer.trim()}` : ' Picture Revealed!'}
+                    </span>
+                  </span>
+                )}
+
+                {!timedOut && categoryClue.trim() && (
                   <span className="font-semibold text-[#67E8F9]">
                     Clue: {categoryClue.trim()}
                   </span>
                 )}
-                {categoryClue.trim() && (answerRevealed || hostPeek) && secretAnswer.trim() && (
+
+                {timedOut && categoryClue.trim() && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-500">
+                      ·
+                    </span>
+                    <span className="font-semibold text-[#67E8F9]">{categoryClue.trim()}</span>
+                  </>
+                )}
+
+                {!timedOut && categoryClue.trim() && (answerRevealed || hostPeek) && secretAnswer.trim() && (
                   <span aria-hidden="true" className="text-slate-600">
                     ·
                   </span>
                 )}
-                {answerRevealed && secretAnswer.trim() && (
+
+                {!timedOut && answerRevealed && secretAnswer.trim() && (
                   <span className="font-display text-base sm:text-lg font-black text-[#F5B800] tracking-wide uppercase">
-                    Answer: {secretAnswer.trim()}
+                    Sagot: {secretAnswer.trim()}
                   </span>
                 )}
+
                 {!answerRevealed && hostPeek && secretAnswer.trim() && (
                   <span className="font-mono-tabular text-sm font-bold text-[#FDE047]">
                     Host Peek: {secretAnswer.trim()}
                   </span>
+                )}
+
+                {queueStatusNote && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-600">
+                      ·
+                    </span>
+                    <span className="text-xs text-slate-300">{queueStatusNote}</span>
+                  </>
                 )}
               </div>
 
@@ -770,17 +1052,17 @@ export const PicturePuzzleGame: React.FC = () => {
             }`}
           >
             {!imageDataUrl ? (
-              /* Clean Upload or Built-in Gallery Prompt Before Picture Is Loaded */
-              <div className="flex flex-col items-center justify-center text-center max-w-lg px-6 py-8">
+              /* Clean Upload, Custom Bank, or Built-in Gallery Prompt Before Picture Is Loaded */
+              <div className="flex flex-col items-center justify-center text-center max-w-xl px-6 py-8">
                 <div className="w-16 h-16 rounded-2xl bg-[#0F1733] border border-[#06B6D4]/45 flex items-center justify-center mb-4 shadow-[0_0_28px_rgba(6,182,212,0.2)]">
                   <ImagePlus className="w-8 h-8 text-[#06B6D4]" />
                 </div>
                 <h3 className="font-display text-xl sm:text-2xl font-extrabold text-white mb-1.5">
-                  Upload a Picture or Pick Built-in Mystery Art
+                  Load Next Puzzle or Upload a Photo
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-300 mb-5">
-                  Upload any photo from your device or launch a ready-to-play mystery picture from
-                  Hayop, Bagay, Lugar, or Artista with automatic clues.
+                  Play from your saved Custom Picture Bank and Built-in Gallery by category, or
+                  upload a quick photo straight to the board.
                 </p>
                 {uploadError && (
                   <p className="text-xs font-semibold text-red-300 mb-3">{uploadError}</p>
@@ -789,8 +1071,8 @@ export const PicturePuzzleGame: React.FC = () => {
                   <button
                     type="button"
                     disabled={loadingBuiltIn}
-                    onClick={() => void handleLoadBuiltInPicture()}
-                    className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#F5B800] to-[#F97316] hover:brightness-110 disabled:opacity-55 text-slate-950 text-sm font-black shadow-[0_0_24px_rgba(245,184,0,0.35)] transition-all cursor-pointer"
+                    onClick={() => void handleNextPuzzle()}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#F5B800] to-[#F97316] hover:brightness-110 disabled:opacity-55 text-slate-950 text-sm font-black shadow-[0_0_24px_rgba(245,184,0,0.35)] transition-all cursor-pointer whitespace-nowrap"
                   >
                     {loadingBuiltIn ? (
                       <>
@@ -800,7 +1082,7 @@ export const PicturePuzzleGame: React.FC = () => {
                     ) : (
                       <>
                         <Shuffle className="w-4 h-4" />
-                        <span>Load Built-in Picture</span>
+                        <span>Load Next Puzzle</span>
                       </>
                     )}
                   </button>
@@ -808,10 +1090,24 @@ export const PicturePuzzleGame: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#06B6D4] to-[#2563EB] hover:brightness-110 text-white text-sm font-black shadow-[0_0_24px_rgba(6,182,212,0.4)] transition-all cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#06B6D4] to-[#2563EB] hover:brightness-110 text-white text-sm font-black shadow-[0_0_24px_rgba(6,182,212,0.4)] transition-all cursor-pointer whitespace-nowrap"
                   >
                     <Upload className="w-4 h-4" />
                     <span>Upload Picture</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBankOpen(true);
+                      window.setTimeout(() => {
+                        bankSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                      }, 80);
+                    }}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#161E38] hover:bg-[#1E2A4D] border border-white/15 text-slate-100 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <FolderPlus className="w-4 h-4 text-[#F5B800]" />
+                    <span>Add Custom Pictures ({customPictures.length})</span>
                   </button>
                 </div>
               </div>
@@ -828,6 +1124,20 @@ export const PicturePuzzleGame: React.FC = () => {
                       : 'max-h-[390px] sm:max-h-[450px]'
                   }`}
                 />
+
+                {/* Timeout Prominent Scrim Overlay */}
+                {timedOut && (
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-4 pt-10 pb-3.5 text-center pointer-events-none">
+                    <p className="font-display text-sm sm:text-base font-black text-[#FF4D6D] uppercase tracking-widest">
+                      TIME&apos;S UP!
+                    </p>
+                    {secretAnswer.trim() && (
+                      <p className="font-display text-xl sm:text-2xl font-black text-[#F5B800] drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+                        Sagot: {secretAnswer.trim()}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Numbered 3D Tile Overlay Grid */}
                 <div className={`absolute inset-0 grid ${gridColsClass}`}>
@@ -920,6 +1230,317 @@ export const PicturePuzzleGame: React.FC = () => {
 
         {/* Viewer Points Leaderboard */}
         <ViewerLeaderboard onCelebrateWinner={celebrateChatWinner} />
+      </div>
+
+      {/* Collapsible Below-Board Custom Picture Bank & Saved List */}
+      <div
+        ref={bankSectionRef}
+        className="rounded-2xl bg-[#0B1022]/95 border border-white/10 overflow-hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setBankOpen((open) => !open)}
+            className="flex items-center gap-2.5 text-left cursor-pointer group"
+          >
+            <FolderPlus className="w-5 h-5 text-[#F5B800] shrink-0" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-display text-sm sm:text-base font-extrabold text-white group-hover:text-[#F5B800] transition-colors">
+                  Add Custom Pictures &amp; Saved Bank
+                </span>
+                <span className="text-xs text-slate-400 font-medium">
+                  {bankLoading
+                    ? 'Loading saved photos...'
+                    : `${customPictures.length} saved · ${activeCategoryCustomUnplayed}/${activeCategoryCustomTotal} unplayed in ${
+                        builtInCategory === 'All' ? 'All' : builtInCategory
+                      }`}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Pre-load labeled photos per category into browser storage for seamless NEXT PUZZLE rounds
+              </p>
+            </div>
+            {bankOpen ? (
+              <ChevronUp className="w-4 h-4 text-slate-400 ml-1" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400 ml-1" />
+            )}
+          </button>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={mixCustomAndBuiltIn}
+                onChange={(e) => setMixCustomAndBuiltIn(e.target.checked)}
+                className="rounded border-white/25 bg-[#090B14] accent-[#F5B800] cursor-pointer"
+              />
+              <span>Mix Custom + Built-in Gallery</span>
+            </label>
+
+            {customPictures.length > 0 && (
+              <button
+                type="button"
+                onClick={handleResetCustomQueue}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-200 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Queue Order</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setBankOpen((open) => !open)}
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#161E38] hover:bg-[#1E2A4D] border border-white/10 text-xs font-bold text-[#67E8F9] cursor-pointer whitespace-nowrap"
+            >
+              <span>{bankOpen ? 'Hide Manager' : 'Manage Custom Photos'}</span>
+              {bankOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+
+        {bankOpen && (
+          <div className="border-t border-white/10 p-4 flex flex-col gap-5">
+            {/* Add Custom Picture Form */}
+            <form
+              onSubmit={(e) => void handleSaveCustomToBank(e)}
+              className="grid grid-cols-1 lg:grid-cols-[200px_1fr] gap-4 items-start bg-[#070A14] border border-white/10 rounded-xl p-4"
+            >
+              {/* Upload Preview Box */}
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={draftCompressing}
+                  onClick={() => customFileInputRef.current?.click()}
+                  className="relative w-full aspect-[4/3] rounded-xl border-2 border-dashed border-[#06B6D4]/45 hover:border-[#06B6D4] bg-[#0B1022] flex flex-col items-center justify-center overflow-hidden transition-colors cursor-pointer"
+                >
+                  {draftCompressing ? (
+                    <div className="flex flex-col items-center gap-1.5 text-xs text-[#67E8F9]">
+                      <Loader2 className="w-6 h-6 animate-spin" />
+                      <span>Compressing...</span>
+                    </div>
+                  ) : draftImageDataUrl ? (
+                    <img
+                      src={draftImageDataUrl}
+                      alt="Custom puzzle draft preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-1.5 px-3 text-center">
+                      <Upload className="w-6 h-6 text-[#06B6D4]" />
+                      <span className="text-xs font-bold text-slate-200">
+                        Upload Picture File
+                      </span>
+                      <span className="text-[11px] text-slate-400">Auto-resized to 900px</span>
+                    </div>
+                  )}
+                </button>
+                {draftImageDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => customFileInputRef.current?.click()}
+                    className="text-xs font-semibold text-[#67E8F9] hover:underline cursor-pointer text-center"
+                  >
+                    Change selected file
+                  </button>
+                )}
+              </div>
+
+              {/* Answer, Category & Save Controls */}
+              <div className="flex flex-col gap-3">
+                <div>
+                  <h3 className="font-display text-sm sm:text-base font-extrabold text-white">
+                    Add Custom Pictures to Game
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Label each photo and assign a category. Saved photos persist safely across refreshes.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_200px_auto] gap-2.5 items-end">
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="custom-puzzle-answer"
+                      className="text-xs font-semibold text-slate-300"
+                    >
+                      Answer / Pangalan (Required)
+                    </label>
+                    <input
+                      id="custom-puzzle-answer"
+                      type="text"
+                      value={draftAnswer}
+                      onChange={(e) => setDraftAnswer(e.target.value)}
+                      placeholder="e.g. Vice Ganda, Adobo, Mayon Volcano..."
+                      maxLength={50}
+                      className="min-h-[42px] rounded-xl bg-[#0B1022] border border-white/15 focus:border-[#06B6D4] focus:outline-none px-3 py-2 text-xs sm:text-sm text-white placeholder:text-slate-500"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="custom-puzzle-category"
+                      className="text-xs font-semibold text-slate-300"
+                    >
+                      Category
+                    </label>
+                    <select
+                      id="custom-puzzle-category"
+                      value={draftCategory}
+                      onChange={(e) => setDraftCategory(e.target.value as CustomPuzzleCategory)}
+                      className="min-h-[42px] rounded-xl bg-[#0B1022] border border-white/15 focus:border-[#F5B800] focus:outline-none px-3 py-2 text-xs sm:text-sm font-semibold text-white cursor-pointer"
+                    >
+                      <option value="Hayop">Hayop (Animals)</option>
+                      <option value="Bagay">Bagay (Objects)</option>
+                      <option value="Lugar">Lugar (Places)</option>
+                      <option value="Artista">Artista / Sikat na Tao</option>
+                    </select>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={draftSaving || draftCompressing}
+                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-[#10B981] to-[#22C55E] hover:brightness-110 disabled:opacity-50 text-slate-950 text-xs sm:text-sm font-black transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    {draftSaving ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-4 h-4 shrink-0 stroke-[2.5]" />
+                        <span>Save to Picture List</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {draftFeedback && (
+                  <p
+                    className={`text-xs font-semibold ${
+                      draftFeedback.type === 'error' ? 'text-red-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    {draftFeedback.text}
+                  </p>
+                )}
+              </div>
+            </form>
+
+            {/* My Saved Custom Pictures List */}
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h4 className="font-display text-sm sm:text-base font-extrabold text-white">
+                    My Saved Custom Pictures
+                  </h4>
+                  <span className="text-xs text-slate-400">
+                    {filteredCustomPictures.length} shown
+                  </span>
+                </div>
+
+                {/* Category Filter Tabs */}
+                <div className="flex flex-wrap items-center gap-1 bg-[#070A14] border border-white/10 rounded-xl p-1">
+                  {(['All', 'Hayop', 'Bagay', 'Lugar', 'Artista'] as BuiltInPuzzleCategory[]).map(
+                    (cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setBankFilter(cat)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                          bankFilter === cat
+                            ? 'bg-[#F5B800] text-slate-950'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {cat} ({categoryCounts[cat]})
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {filteredCustomPictures.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-white/15 bg-[#070A14]/70 px-4 py-6 text-center text-xs sm:text-sm text-slate-400">
+                  {customPictures.length === 0
+                    ? 'No custom pictures saved yet. Upload a photo above with an Answer & Category to build your stream bank!'
+                    : `No saved custom pictures in "${bankFilter}" yet.`}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {filteredCustomPictures.map((item, idx) => {
+                    const isPlayed = playedCustomIdsRef.current.has(item.id);
+                    const isActive = activeCustomIdRef.current === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex flex-col rounded-xl bg-[#070A14] border overflow-hidden transition-colors ${
+                          isActive ? 'border-[#F5B800]/75' : 'border-white/10'
+                        }`}
+                      >
+                        <div className="relative aspect-[4/3] bg-[#0B1022] overflow-hidden">
+                          <img
+                            src={item.imageDataUrl}
+                            alt={item.answer}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="p-3 flex flex-col gap-2">
+                          <div>
+                            <p className="font-display text-sm font-extrabold text-white truncate">
+                              {item.answer}
+                            </p>
+                            <p className="text-xs text-slate-400 mt-0.5">
+                              {item.category}
+                              <span aria-hidden="true"> · </span>#{idx + 1}
+                              {isActive ? (
+                                <>
+                                  <span aria-hidden="true"> · </span>
+                                  <span className="text-[#F5B800] font-semibold">On Board</span>
+                                </>
+                              ) : isPlayed ? (
+                                <>
+                                  <span aria-hidden="true"> · </span>
+                                  <span className="text-emerald-400">Played</span>
+                                </>
+                              ) : null}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                loadCustomItemOntoBoard(item, `Loaded "${item.answer}" from bank`)
+                              }
+                              className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161E38] hover:bg-[#1E2A4D] border border-[#06B6D4]/45 text-[#67E8F9] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              <span>Load</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteCustomFromBank(item.id)}
+                              aria-label={`Delete ${item.answer}`}
+                              className="min-h-[36px] inline-flex items-center justify-center px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <WinnerModal

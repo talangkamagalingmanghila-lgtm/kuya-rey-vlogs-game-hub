@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlarmClock,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
@@ -7,7 +8,9 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  ImagePlus,
   ListPlus,
+  Loader2,
   Minus,
   PaintBucket,
   Paintbrush,
@@ -22,6 +25,7 @@ import {
   Triangle,
   Trophy,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react';
 import { PINOY_WORD_BANK, WordItem } from '../data/wordBank';
@@ -107,20 +111,53 @@ function readSavedGarticState(): GarticSavedState | null {
           : 0,
       answerRevealed: Boolean(parsed.answerRevealed),
       duration: typeof parsed.duration === 'number' ? parsed.duration : 90,
-      customWord:
-        parsed.customWord && typeof parsed.customWord.word === 'string'
-          ? {
-              word: parsed.customWord.word,
-              category:
-                typeof parsed.customWord.category === 'string'
-                  ? parsed.customWord.category
-                  : 'Custom',
-              hint: typeof parsed.customWord.hint === 'string' ? parsed.customWord.hint : '',
-            }
-          : null,
-    };
-  } catch {
-    return null;
+        customWord:
+          parsed.customWord && typeof parsed.customWord.word === 'string'
+            ? {
+                word: parsed.customWord.word,
+                category:
+                  typeof parsed.customWord.category === 'string'
+                    ? parsed.customWord.category
+                    : 'Custom',
+                hint: typeof parsed.customWord.hint === 'string' ? parsed.customWord.hint : '',
+              }
+            : null,
+        overlayImageUrl:
+          typeof parsed.overlayImageUrl === 'string' ? parsed.overlayImageUrl : '',
+      };
+    } catch {
+      return null;
+    }
+  }
+
+async function compressGarticOverlayImage(file: File, maxEdge = 1120): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to load uploaded image.'));
+      el.src = objectUrl;
+    });
+
+    const naturalW = img.naturalWidth || 900;
+    const naturalH = img.naturalHeight || 600;
+    const scale = Math.min(1, maxEdge / Math.max(naturalW, naturalH));
+    const width = Math.max(1, Math.round(naturalW * scale));
+    const height = Math.max(1, Math.round(naturalH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const webp = canvas.toDataURL('image/webp', 0.86);
+    if (webp.startsWith('data:image/webp')) return webp;
+    return canvas.toDataURL('image/jpeg', 0.86);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
   }
 }
 
@@ -418,6 +455,24 @@ export const GarticGame: React.FC = () => {
   const [answerRevealed, setAnswerRevealed] = useState(
     () => initialSavedRef.current?.answerRevealed ?? false
   );
+  const [timedOut, setTimedOut] = useState(false);
+  const [overlayImageUrl, setOverlayImageUrl] = useState<string>(
+    () => initialSavedRef.current?.overlayImageUrl || ''
+  );
+  const overlayImageUrlRef = useRef<string>(overlayImageUrl);
+  useEffect(() => {
+    overlayImageUrlRef.current = overlayImageUrl;
+  }, [overlayImageUrl]);
+
+  // Quick Upload Image to Guess Modal state
+  const overlayFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [draftOverlayUrl, setDraftOverlayUrl] = useState('');
+  const [draftOverlayAnswer, setDraftOverlayAnswer] = useState('');
+  const [draftOverlayCategory, setDraftOverlayCategory] = useState('');
+  const [draftOverlayCompressing, setDraftOverlayCompressing] = useState(false);
+  const [draftOverlayError, setDraftOverlayError] = useState('');
+
   const [chatWinnerInput, setChatWinnerInput] = useState('');
   const [celebration, setCelebration] = useState<{
     winner: string;
@@ -430,10 +485,16 @@ export const GarticGame: React.FC = () => {
   const [timeLeft, setTimeLeft] = useState(() => initialSavedRef.current?.duration ?? 90);
   const [timerRunning, setTimerRunning] = useState(false);
 
-  const latestMetaRef = useRef({ category, secretItem, answerRevealed, duration });
+  const latestMetaRef = useRef({
+    category,
+    secretItem,
+    answerRevealed,
+    duration,
+    overlayImageUrl,
+  });
   useEffect(() => {
-    latestMetaRef.current = { category, secretItem, answerRevealed, duration };
-  }, [category, secretItem, answerRevealed, duration]);
+    latestMetaRef.current = { category, secretItem, answerRevealed, duration, overlayImageUrl };
+  }, [category, secretItem, answerRevealed, duration, overlayImageUrl]);
 
   useEffect(() => {
     writeSavedCustomQueue(customQueue);
@@ -443,8 +504,13 @@ export const GarticGame: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     try {
-      const { category: cat, secretItem: item, answerRevealed: revealed, duration: dur } =
-        latestMetaRef.current;
+      const {
+        category: cat,
+        secretItem: item,
+        answerRevealed: revealed,
+        duration: dur,
+        overlayImageUrl: overlay,
+      } = latestMetaRef.current;
       const bankIdx = item.isCustom
         ? 0
         : Math.max(
@@ -464,6 +530,7 @@ export const GarticGame: React.FC = () => {
               hint: item.hint,
             }
           : null,
+        overlayImageUrl: overlay || '',
       };
       localStorage.setItem(STORAGE_KEYS.GARTIC_BOARD, JSON.stringify(payload));
     } catch {
@@ -481,8 +548,8 @@ export const GarticGame: React.FC = () => {
     }, 350);
   }, [flushBoardSave]);
 
-  // Initialize High-DPI crisp white canvas & restore persisted artwork
-  const paintWhiteBackground = useCallback((canvas: HTMLCanvasElement) => {
+  // Initialize High-DPI canvas (transparent when an uploaded image sits underneath, white otherwise)
+  const paintCanvasBase = useCallback((canvas: HTMLCanvasElement, transparent: boolean) => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     dprRef.current = dpr;
     canvas.width = Math.round(LOGICAL_WIDTH * dpr);
@@ -490,8 +557,13 @@ export const GarticGame: React.FC = () => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.globalCompositeOperation = 'source-over';
+    if (transparent) {
+      ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    } else {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    }
     return ctx;
   }, []);
 
@@ -499,28 +571,34 @@ export const GarticGame: React.FC = () => {
     (playSound = false) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      paintWhiteBackground(canvas);
+      paintCanvasBase(canvas, Boolean(overlayImageUrlRef.current));
       historyRef.current = [];
       dragPreviewSnapshotRef.current = null;
       shapeStartRef.current = null;
       if (playSound) audioEngine.playBrushPop(0.82);
       scheduleBoardSave();
     },
-    [paintWhiteBackground, scheduleBoardSave]
+    [paintCanvasBase, scheduleBoardSave]
   );
 
-  // Mount: setup High-DPI canvas and restore saved drawing if present
+  // Mount: setup High-DPI canvas and restore saved drawing/overlay if present
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = paintWhiteBackground(canvas);
     const saved = initialSavedRef.current;
+    const hasOverlay = Boolean(saved?.overlayImageUrl);
+    const ctx = paintCanvasBase(canvas, hasOverlay);
     if (ctx && saved?.dataUrl) {
       const img = new Image();
       img.onload = () => {
         ctx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        ctx.globalCompositeOperation = 'source-over';
+        if (hasOverlay) {
+          ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        } else {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        }
         ctx.drawImage(img, 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
       };
       img.src = saved.dataUrl;
@@ -539,7 +617,7 @@ export const GarticGame: React.FC = () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handleBeforeUnload);
     };
-  }, [paintWhiteBackground, flushBoardSave]);
+  }, [paintCanvasBase, flushBoardSave]);
 
   // Wipe canvas & state when global "Clear All / Reset Data" is triggered
   useEffect(() => {
@@ -557,21 +635,29 @@ export const GarticGame: React.FC = () => {
     setCustomWordInput('');
     setCustomCategoryInput('');
     setAnswerRevealed(false);
+    setTimedOut(false);
     setHostPeek(false);
+    overlayImageUrlRef.current = '';
+    setOverlayImageUrl('');
+    setUploadModalOpen(false);
+    setDraftOverlayUrl('');
+    setDraftOverlayAnswer('');
+    setDraftOverlayCategory('');
+    setDraftOverlayError('');
     setDuration(90);
     setTimeLeft(90);
     setTimerRunning(false);
     const canvas = canvasRef.current;
     if (canvas) {
-      paintWhiteBackground(canvas);
+      paintCanvasBase(canvas, false);
       historyRef.current = [];
     }
-  }, [resetNonce, paintWhiteBackground]);
+  }, [resetNonce, paintCanvasBase]);
 
-  // Persist word/category metadata changes automatically
+  // Persist word/category/overlay metadata changes automatically
   useEffect(() => {
     scheduleBoardSave();
-  }, [category, secretItem, answerRevealed, duration, scheduleBoardSave]);
+  }, [category, secretItem, answerRevealed, duration, overlayImageUrl, scheduleBoardSave]);
 
   // Countdown Timer
   useEffect(() => {
@@ -580,8 +666,6 @@ export const GarticGame: React.FC = () => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(id);
-          setTimerRunning(false);
-          audioEngine.playDrumroll();
           return 0;
         }
         if (prev <= 11) {
@@ -592,6 +676,15 @@ export const GarticGame: React.FC = () => {
     }, 1000);
     return () => clearInterval(id);
   }, [timerRunning]);
+
+  // Automatic Reveal when Gartic Timer reaches 0s (Time's Up)
+  useEffect(() => {
+    if (!timerRunning || timeLeft !== 0) return;
+    setTimerRunning(false);
+    setTimedOut(true);
+    setAnswerRevealed(true);
+    audioEngine.playBuzzer();
+  }, [timerRunning, timeLeft]);
 
   const pickNextCategoryWord = useCallback(
     (avoidWord?: string): ActiveWordState => {
@@ -619,17 +712,27 @@ export const GarticGame: React.FC = () => {
     const next = pickNextCategoryWord(secretItem.word);
     setSecretItem(next);
     setAnswerRevealed(false);
+    setTimedOut(false);
     setHostPeek(false);
     setTimeLeft(duration);
     setTimerRunning(true);
     audioEngine.playBrushPop(1.2);
   }, [pickNextCategoryWord, secretItem.word, duration]);
 
-  // Prominent NEW GAME Handler: clears canvas + resets timer + draws next word (Custom Queue first, then category bank)
+  // Prominent NEW GAME Handler: clears canvas + uploaded image + resets timer + draws next word
   const handleNewGame = useCallback(() => {
     setCelebration(null);
-    clearCanvas(false);
+    overlayImageUrlRef.current = '';
+    setOverlayImageUrl('');
+    const canvas = canvasRef.current;
+    if (canvas) {
+      paintCanvasBase(canvas, false);
+      historyRef.current = [];
+      dragPreviewSnapshotRef.current = null;
+      shapeStartRef.current = null;
+    }
     setAnswerRevealed(false);
+    setTimedOut(false);
     setHostPeek(false);
     setTimeLeft(duration);
     setTimerRunning(false);
@@ -646,8 +749,105 @@ export const GarticGame: React.FC = () => {
     } else {
       setSecretItem((prev) => pickNextCategoryWord(prev.word));
     }
+    scheduleBoardSave();
     audioEngine.playBrushPop(1.12);
-  }, [clearCanvas, duration, customQueue, pickNextCategoryWord]);
+  }, [paintCanvasBase, duration, customQueue, pickNextCategoryWord, scheduleBoardSave]);
+
+  const handleOpenUploadModal = () => {
+    setDraftOverlayUrl(overlayImageUrl);
+    setDraftOverlayAnswer('');
+    setDraftOverlayCategory('');
+    setDraftOverlayError('');
+    setUploadModalOpen(true);
+    audioEngine.playBrushPop(1.06);
+  };
+
+  const handleOverlayFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setDraftOverlayError('Please choose a valid image file (PNG, JPG, WebP).');
+      return;
+    }
+    setDraftOverlayCompressing(true);
+    setDraftOverlayError('');
+    try {
+      const compressed = await compressGarticOverlayImage(file, 1120);
+      setDraftOverlayUrl(compressed);
+    } catch {
+      setDraftOverlayError('Could not load that image. Please try another file.');
+    } finally {
+      setDraftOverlayCompressing(false);
+    }
+  };
+
+  const handleApplyOverlayImage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftOverlayUrl) {
+      setDraftOverlayError('Please select an image file first.');
+      return;
+    }
+
+    overlayImageUrlRef.current = draftOverlayUrl;
+    setOverlayImageUrl(draftOverlayUrl);
+
+    const canvas = canvasRef.current;
+    if (canvas) {
+      paintCanvasBase(canvas, true);
+      historyRef.current = [];
+      dragPreviewSnapshotRef.current = null;
+      shapeStartRef.current = null;
+    }
+
+    const cleanedAnswer = draftOverlayAnswer.trim().replace(/\s+/g, ' ').toUpperCase();
+    const cleanedCat = draftOverlayCategory.trim();
+    if (cleanedAnswer) {
+      setSecretItem({
+        word: cleanedAnswer,
+        category: cleanedCat || 'Image Clue',
+        hint: cleanedCat ? `Clue: ${cleanedCat}` : 'Uploaded image puzzle',
+        isCustom: true,
+      });
+      setAnswerRevealed(false);
+      setTimedOut(false);
+      setHostPeek(false);
+      setTimeLeft(duration);
+      setTimerRunning(true);
+    } else if (cleanedCat) {
+      setSecretItem((prev) => ({
+        ...prev,
+        category: cleanedCat,
+        hint: `Clue: ${cleanedCat}`,
+      }));
+    }
+
+    setUploadModalOpen(false);
+    scheduleBoardSave();
+    audioEngine.playBrushPop(1.16);
+  };
+
+  const handleRemoveOverlayImage = () => {
+    overlayImageUrlRef.current = '';
+    setOverlayImageUrl('');
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
+      historyRef.current = [];
+      dragPreviewSnapshotRef.current = null;
+      shapeStartRef.current = null;
+    }
+    scheduleBoardSave();
+    audioEngine.playBrushPop(0.88);
+  };
 
   const handleUseCustomWord = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -663,6 +863,7 @@ export const GarticGame: React.FC = () => {
     setCustomWordInput('');
     setCustomCategoryInput('');
     setAnswerRevealed(false);
+    setTimedOut(false);
     setHostPeek(false);
     setTimeLeft(duration);
     setTimerRunning(true);
@@ -694,6 +895,7 @@ export const GarticGame: React.FC = () => {
       isCustom: true,
     });
     setAnswerRevealed(false);
+    setTimedOut(false);
     setHostPeek(false);
     setTimeLeft(duration);
     setTimerRunning(true);
@@ -721,6 +923,7 @@ export const GarticGame: React.FC = () => {
       const cleaned = winnerName.trim();
       if (!cleaned) return;
       setAnswerRevealed(true);
+      setTimedOut(false);
       setTimerRunning(false);
       setCelebration({
         winner: cleaned,
@@ -733,6 +936,7 @@ export const GarticGame: React.FC = () => {
 
   const revealAnswer = () => {
     setAnswerRevealed(true);
+    setTimedOut(false);
     setTimerRunning(false);
     const typedWinner = chatWinnerInput.trim();
     if (typedWinner) {
@@ -798,6 +1002,7 @@ export const GarticGame: React.FC = () => {
     if (activeTool === 'stamp') {
       historyRef.current = [...historyRef.current.slice(-24), snapshot];
       ctx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
       const stampSize = Math.max(48, brushSize * 3.2);
       ctx.save();
       ctx.font = `${stampSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
@@ -824,13 +1029,17 @@ export const GarticGame: React.FC = () => {
       return;
     }
 
-    // 4. Freehand Draw / Eraser
+    // 4. Freehand Draw / Eraser (destination-out when photo layer is underneath)
     const isEraser = activeTool === 'eraser';
+    const hasOverlay = Boolean(overlayImageUrlRef.current);
     ctx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
+    ctx.save();
+    ctx.globalCompositeOperation = isEraser && hasOverlay ? 'destination-out' : 'source-over';
     ctx.beginPath();
     ctx.arc(pos.x, pos.y, (isEraser ? brushSize * 1.6 : brushSize) / 2, 0, Math.PI * 2);
-    ctx.fillStyle = isEraser ? '#FFFFFF' : color;
+    ctx.fillStyle = isEraser ? (hasOverlay ? 'rgba(0,0,0,1)' : '#FFFFFF') : color;
     ctx.fill();
+    ctx.restore();
 
     audioEngine.playSoftBrushStroke();
   };
@@ -848,6 +1057,7 @@ export const GarticGame: React.FC = () => {
     if (isShapeTool(activeTool) && shapeStartRef.current && dragPreviewSnapshotRef.current) {
       ctx.putImageData(dragPreviewSnapshotRef.current, 0, 0);
       ctx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
       drawShapeOnCtx(ctx, activeTool, shapeStartRef.current, pos, color, brushSize);
       lastPosRef.current = pos;
       return;
@@ -855,15 +1065,19 @@ export const GarticGame: React.FC = () => {
 
     if (!lastPosRef.current) return;
     const isEraser = activeTool === 'eraser';
+    const hasOverlay = Boolean(overlayImageUrlRef.current);
     ctx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
+    ctx.save();
+    ctx.globalCompositeOperation = isEraser && hasOverlay ? 'destination-out' : 'source-over';
     ctx.beginPath();
     ctx.moveTo(lastPosRef.current.x, lastPosRef.current.y);
     ctx.lineTo(pos.x, pos.y);
-    ctx.strokeStyle = isEraser ? '#FFFFFF' : color;
+    ctx.strokeStyle = isEraser ? (hasOverlay ? 'rgba(0,0,0,1)' : '#FFFFFF') : color;
     ctx.lineWidth = isEraser ? brushSize * 1.6 : brushSize;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.stroke();
+    ctx.restore();
 
     lastPosRef.current = pos;
   };
@@ -918,7 +1132,7 @@ export const GarticGame: React.FC = () => {
           </p>
         </div>
 
-        {/* Category + Generate Word + Reveal + Prominent NEW GAME */}
+        {/* Category + Generate Word + Add / Upload Image + Reveal + Prominent NEW GAME */}
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={category}
@@ -939,11 +1153,31 @@ export const GarticGame: React.FC = () => {
           <button
             type="button"
             onClick={generateSecretWord}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#06B6D4] hover:bg-[#0891B2] text-slate-950 text-xs font-bold transition-colors cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#06B6D4] hover:bg-[#0891B2] text-slate-950 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Generate Secret Word</span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleOpenUploadModal}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#161E38] hover:bg-[#1E2A4D] border border-[#06B6D4]/50 text-[#67E8F9] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ImagePlus className="w-3.5 h-3.5" />
+            <span>Add / Upload Image</span>
+          </button>
+
+          {overlayImageUrl && (
+            <button
+              type="button"
+              onClick={handleRemoveOverlayImage}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/45 text-red-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Remove Image</span>
+            </button>
+          )}
 
           <input
             type="text"
@@ -957,7 +1191,7 @@ export const GarticGame: React.FC = () => {
           <button
             type="button"
             onClick={revealAnswer}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F5B800] to-[#EA580C] hover:brightness-110 text-slate-950 text-xs font-extrabold transition-all cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F5B800] to-[#EA580C] hover:brightness-110 text-slate-950 text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap"
           >
             <Trophy className="w-3.5 h-3.5" />
             <span>{chatWinnerInput.trim() ? 'Reveal & Celebrate' : 'Reveal Answer'}</span>
@@ -1083,13 +1317,27 @@ export const GarticGame: React.FC = () => {
             )}
           </form>
 
-          {/* Secret Word (_ _ _ _ Blanks) & Timer Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#090B14]/85 border border-white/10">
+          {/* Secret Word (_ _ _ _ Blanks / Time's Up Banner) & Timer Strip */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border transition-colors ${
+              timedOut && answerRevealed
+                ? 'bg-gradient-to-r from-[#FF0033]/25 via-[#F5B800]/15 to-[#FF0033]/25 border-[#FF0033]/65'
+                : 'bg-[#090B14]/85 border-white/10'
+            }`}
+          >
             <div className="flex flex-wrap items-center gap-3 min-w-0">
               <span className="text-xs font-bold text-[#F5B800] uppercase tracking-wide">
                 {secretItem.category}:
               </span>
-              {answerRevealed ? (
+              {timedOut && answerRevealed ? (
+                <span className="inline-flex items-center gap-2 font-display text-base sm:text-xl font-black text-[#FF4D6D] tracking-wide">
+                  <AlarmClock className="w-4 h-4 shrink-0" />
+                  <span>
+                    TIME&apos;S UP! Ang Sagot ay:{' '}
+                    <span className="text-[#F5B800] uppercase">{secretItem.word}</span>
+                  </span>
+                </span>
+              ) : answerRevealed ? (
                 <span className="font-display text-lg sm:text-xl font-extrabold text-[#F5B800] tracking-wide">
                   {secretItem.word}
                 </span>
@@ -1134,7 +1382,14 @@ export const GarticGame: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  setTimerRunning(!timerRunning);
+                  if (!timerRunning && timeLeft <= 0) {
+                    setTimeLeft(duration);
+                    setTimedOut(false);
+                    setTimerRunning(true);
+                  } else {
+                    if (!timerRunning) setTimedOut(false);
+                    setTimerRunning(!timerRunning);
+                  }
                   audioEngine.playBrushPop(1.0);
                 }}
                 aria-label={timerRunning ? 'Pause timer' : 'Start timer'}
@@ -1146,6 +1401,7 @@ export const GarticGame: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setTimerRunning(false);
+                  setTimedOut(false);
                   setTimeLeft(duration);
                   audioEngine.playBrushPop(0.9);
                 }}
@@ -1160,6 +1416,7 @@ export const GarticGame: React.FC = () => {
                   const val = Number(e.target.value);
                   setDuration(val);
                   setTimeLeft(val);
+                  setTimedOut(false);
                   setTimerRunning(false);
                   audioEngine.playBrushPop(1.0);
                 }}
@@ -1173,28 +1430,49 @@ export const GarticGame: React.FC = () => {
             </div>
           </div>
 
-          {/* Crisp High-DPI Drawing Canvas (Unobstructed Pure White Board) */}
+          {/* Crisp High-DPI Drawing Canvas (With Optional Background Image Layer Underneath) */}
           <div className="relative rounded-2xl overflow-hidden border-2 border-white/15 bg-white shadow-2xl flex-1">
+            {overlayImageUrl && (
+              <img
+                src={overlayImageUrl}
+                alt="Uploaded guess reference"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none z-0 p-2"
+              />
+            )}
+
             <canvas
               ref={canvasRef}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              className={`w-full touch-none block ${
+              className={`relative z-10 w-full touch-none block ${
                 activeTool === 'fill' || activeTool === 'stamp' ? 'cursor-pointer' : 'cursor-crosshair'
               } ${fullBoardMode ? 'h-[calc(100vh-340px)] min-h-[360px]' : 'h-[340px] sm:h-[400px]'}`}
             />
 
             {/* Corner Brand Watermark */}
-            <div className="absolute top-3 right-3 pointer-events-none">
+            <div className="absolute top-3 right-3 z-20 pointer-events-none">
               <CornerWatermark />
             </div>
 
+            {overlayImageUrl && (
+              <button
+                type="button"
+                onClick={handleRemoveOverlayImage}
+                className="absolute top-3 left-3 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#090B14]/85 hover:bg-red-600 border border-white/20 text-[11px] font-bold text-white transition-colors cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>Remove Image</span>
+              </button>
+            )}
+
             {/* Active Beginner Tool Tip Pill inside bottom-left */}
-            <div className="absolute bottom-2.5 left-3 pointer-events-none px-2.5 py-1 rounded-lg bg-[#090B14]/75 text-[11px] font-bold text-white">
+            <div className="absolute bottom-2.5 left-3 z-20 pointer-events-none px-2.5 py-1 rounded-lg bg-[#090B14]/75 text-[11px] font-bold text-white">
               {activeTool === 'draw' && 'Freehand Draw'}
-              {activeTool === 'eraser' && 'Eraser'}
+              {activeTool === 'eraser' &&
+                (overlayImageUrl ? 'Eraser — Clears strokes only' : 'Eraser')}
               {activeTool === 'fill' && 'Fill Bucket — Click inside any area'}
               {activeTool === 'circle' && 'Circle — Click and drag to draw'}
               {activeTool === 'rect' && 'Square — Click and drag to draw'}
@@ -1489,6 +1767,153 @@ export const GarticGame: React.FC = () => {
         {/* Viewer Points Leaderboard */}
         <ViewerLeaderboard onCelebrateWinner={celebrateChatWinner} />
       </div>
+
+      {/* Quick Upload Image to Guess Modal */}
+      {uploadModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gartic-upload-modal-title"
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-[#0D1224] border border-[#06B6D4]/45 shadow-[0_24px_64px_rgba(0,0,0,0.8)] overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <ImagePlus className="w-5 h-5 text-[#06B6D4]" />
+                <h3
+                  id="gartic-upload-modal-title"
+                  className="font-display text-base sm:text-lg font-extrabold text-white"
+                >
+                  Add / Upload Image to Gartic Board
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUploadModalOpen(false)}
+                aria-label="Close upload modal"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleApplyOverlayImage} className="p-5 flex flex-col gap-4">
+              <input
+                ref={overlayFileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/*"
+                onChange={(e) => void handleOverlayFileChange(e)}
+                className="hidden"
+              />
+
+              <button
+                type="button"
+                disabled={draftOverlayCompressing}
+                onClick={() => overlayFileInputRef.current?.click()}
+                className="w-full aspect-[16/9] max-h-52 rounded-xl border-2 border-dashed border-[#06B6D4]/45 hover:border-[#06B6D4] bg-[#070A14] flex flex-col items-center justify-center overflow-hidden transition-colors cursor-pointer"
+              >
+                {draftOverlayCompressing ? (
+                  <div className="flex flex-col items-center gap-2 text-xs text-[#67E8F9]">
+                    <Loader2 className="w-7 h-7 animate-spin" />
+                    <span>Preparing image...</span>
+                  </div>
+                ) : draftOverlayUrl ? (
+                  <img
+                    src={draftOverlayUrl}
+                    alt="Uploaded board preview"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain p-2"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-2 px-4 text-center">
+                    <Upload className="w-7 h-7 text-[#06B6D4]" />
+                    <span className="text-sm font-bold text-white">
+                      Click to Choose Image from Device
+                    </span>
+                    <span className="text-xs text-slate-400">
+                      Photo sits on a separate layer so Eraser only clears your strokes
+                    </span>
+                  </div>
+                )}
+              </button>
+
+              {draftOverlayUrl && (
+                <button
+                  type="button"
+                  onClick={() => overlayFileInputRef.current?.click()}
+                  className="self-center text-xs font-semibold text-[#67E8F9] hover:underline cursor-pointer"
+                >
+                  Choose a different image
+                </button>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="gartic-overlay-answer"
+                    className="text-xs font-semibold text-slate-300"
+                  >
+                    Secret Answer / Word (Optional)
+                  </label>
+                  <input
+                    id="gartic-overlay-answer"
+                    type="text"
+                    value={draftOverlayAnswer}
+                    onChange={(e) => setDraftOverlayAnswer(e.target.value)}
+                    placeholder="Masks into _ _ _ _ blanks..."
+                    maxLength={40}
+                    className="min-h-[42px] rounded-xl bg-[#070A14] border border-white/15 focus:border-[#06B6D4] focus:outline-none px-3 py-2 text-xs sm:text-sm text-white placeholder:text-slate-500"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="gartic-overlay-category"
+                    className="text-xs font-semibold text-slate-300"
+                  >
+                    Category / Clue (Optional)
+                  </label>
+                  <input
+                    id="gartic-overlay-category"
+                    type="text"
+                    value={draftOverlayCategory}
+                    onChange={(e) => setDraftOverlayCategory(e.target.value)}
+                    placeholder="e.g. Pagkain, Artista, Lugar..."
+                    maxLength={24}
+                    className="min-h-[42px] rounded-xl bg-[#070A14] border border-white/15 focus:border-[#F5B800] focus:outline-none px-3 py-2 text-xs sm:text-sm text-white placeholder:text-slate-500"
+                  />
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-400">
+                Leave Secret Answer blank to keep your current word while drawing over this photo.
+              </p>
+
+              {draftOverlayError && (
+                <p className="text-xs font-semibold text-red-300">{draftOverlayError}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setUploadModalOpen(false)}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs sm:text-sm font-bold text-slate-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!draftOverlayUrl || draftOverlayCompressing}
+                  className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-[#06B6D4] to-[#2563EB] hover:brightness-110 disabled:opacity-45 text-white text-xs sm:text-sm font-black cursor-pointer whitespace-nowrap"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  <span>Use Image on Board</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <WinnerModal
         winner={celebration?.winner ?? null}

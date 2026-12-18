@@ -17,6 +17,7 @@ import { DuckRaceGame } from './games/DuckRaceGame';
 import { BunotanGame } from './games/BunotanGame';
 import { GarticGame } from './games/GarticGame';
 import { PicturePuzzleGame } from './games/PicturePuzzleGame';
+import { BallDropGame } from './games/BallDropGame';
 import { WordsGame } from './games/WordsGame';
 import { GAME_TABS } from './types';
 import { audioEngine } from './utils/audioEngine';
@@ -62,6 +63,8 @@ const GameStageRouter: React.FC<{ onOpenAuth: () => void }> = ({ onOpenAuth }) =
       return <GarticGame />;
     case 'puzzle':
       return <PicturePuzzleGame />;
+    case 'ball':
+      return <BallDropGame />;
     case 'words':
       return <WordsGame />;
     default:

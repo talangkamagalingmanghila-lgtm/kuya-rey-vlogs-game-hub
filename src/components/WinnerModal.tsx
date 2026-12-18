@@ -37,6 +37,7 @@ function inferGameId(gameLabel: string): GameId {
   if (lower.includes('bunot')) return 'bunotan';
   if (lower.includes('gartic')) return 'gartic';
   if (lower.includes('puzzle') || lower.includes('hulaan')) return 'puzzle';
+  if (lower.includes('ball') || lower.includes('plinko')) return 'ball';
   if (lower.includes('word')) return 'words';
   return 'roleta';
 }

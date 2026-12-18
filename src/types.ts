@@ -1,4 +1,4 @@
-export type GameId = 'roleta' | 'duck' | 'bunotan' | 'gartic' | 'puzzle' | 'words';
+export type GameId = 'roleta' | 'duck' | 'bunotan' | 'gartic' | 'puzzle' | 'ball' | 'words';
 
 export type BgThemeId = 'neon' | 'river' | 'galaxy' | 'youtube';
 
@@ -36,6 +36,7 @@ export interface LockedGamesMap {
   gartic: boolean;
   words: boolean;
   puzzle?: boolean;
+  ball?: boolean;
 }
 
 export interface HubConfig {
@@ -98,6 +99,7 @@ export interface GarticSavedState {
     category: string;
     hint?: string;
   } | null;
+  overlayImageUrl?: string;
 }
 
 export interface PicturePuzzleSavedState {
@@ -155,6 +157,12 @@ export const GAME_TABS: GameTabMeta[] = [
     label: 'Picture Puzzle',
     shortLabel: 'Puzzle',
     description: 'Hulaan Kung Sino / Photo Reveal',
+  },
+  {
+    id: 'ball',
+    label: 'Ball Drop',
+    shortLabel: 'Ball Drop',
+    description: '3D Plinko & Conveyor Catch Giveaway',
   },
   {
     id: 'words',

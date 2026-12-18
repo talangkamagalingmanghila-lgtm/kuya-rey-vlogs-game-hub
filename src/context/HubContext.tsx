@@ -125,7 +125,7 @@ interface AutoSaveSnapshot {
   audioPrefs: AudioPrefs;
 }
 
-const VALID_GAMES: GameId[] = ['roleta', 'duck', 'bunotan', 'gartic', 'puzzle', 'words'];
+const VALID_GAMES: GameId[] = ['roleta', 'duck', 'bunotan', 'gartic', 'puzzle', 'ball', 'words'];
 const VALID_THEMES: BgThemeId[] = ['neon', 'river', 'galaxy', 'youtube'];
 
 function readInitialSnapshot(): AutoSaveSnapshot {
@@ -1040,7 +1040,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleGameLock = useCallback(
     async (game: GameId) => {
-      if (!user || !isSuperAdmin || game === 'puzzle') return;
+      if (!user || !isSuperAdmin || game === 'puzzle' || game === 'ball') return;
       const nextLocked: LockedGamesMap = {
         roleta: hubConfig.lockedGames.roleta,
         duck: hubConfig.lockedGames.duck,
