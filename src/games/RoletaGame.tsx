@@ -615,16 +615,29 @@ export const RoletaGame: React.FC = () => {
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
+    let resizeRafId = 0;
+    let lastResizeW = 0;
+    let lastResizeH = 0;
     const handleResize = () => {
       if (!container || wheelOffRef.current) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
+      if (w === lastResizeW && h === lastResizeH) return;
+      lastResizeW = w;
+      lastResizeH = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
     };
-    window.addEventListener('resize', handleResize);
-    const resizeObserver = new ResizeObserver(handleResize);
+    const scheduleResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = 0;
+        handleResize();
+      });
+    };
+    window.addEventListener('resize', scheduleResize);
+    const resizeObserver = new ResizeObserver(scheduleResize);
     resizeObserver.observe(container);
 
     let frameId = 0;
@@ -818,7 +831,8 @@ export const RoletaGame: React.FC = () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
-      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('resize', scheduleResize);
+      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);

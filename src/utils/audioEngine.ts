@@ -619,6 +619,176 @@ class WebAudioEngine {
     });
   }
 
+  private lastBonkAt = 0;
+
+  /**
+   * Comedic rubbery bonk + squeak when ducks bump or get hit by Giant Boxing Glove.
+   */
+  public playDuckBonk(heavy = false) {
+    const nowMs = performance.now();
+    if (!heavy && nowMs - this.lastBonkAt < 260) return;
+    this.lastBonkAt = nowMs;
+
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Cartoon boing/bonk thud
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(heavy ? 240 : 310, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 95 : 140, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 420 : 540, now + 0.2);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime((heavy ? 0.24 : 0.14) * this.sfxVolume, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+
+    // Funny rubber-duck squeak accent
+    const sq = ctx.createOscillator();
+    const sqGain = ctx.createGain();
+    sq.type = 'triangle';
+    sq.frequency.setValueAtTime(1150, now + 0.02);
+    sq.frequency.exponentialRampToValueAtTime(760, now + 0.09);
+    sqGain.gain.setValueAtTime(0.001, now + 0.02);
+    sqGain.gain.linearRampToValueAtTime((heavy ? 0.12 : 0.08) * this.sfxVolume, now + 0.032);
+    sqGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    sq.connect(sqGain);
+    sqGain.connect(ctx.destination);
+    sq.start(now + 0.02);
+    sq.stop(now + 0.11);
+  }
+
+  /**
+   * Turbo Rocket / Jet Pack ignition & upward speed whoosh.
+   */
+  public playRocketWhoosh() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const len = Math.floor(ctx.sampleRate * 0.48);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((i / len) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(2200, now + 0.44);
+    bp.Q.value = 1.6;
+
+    const g = ctx.createGain();
+    g.gain.value = 0.24 * this.sfxVolume;
+    noise.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    noise.start(now);
+
+    const tone = ctx.createOscillator();
+    const tg = ctx.createGain();
+    tone.type = 'sawtooth';
+    tone.frequency.setValueAtTime(190, now);
+    tone.frequency.exponentialRampToValueAtTime(780, now + 0.36);
+    tg.gain.setValueAtTime(0.08 * this.sfxVolume, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    tone.connect(tg);
+    tg.connect(ctx.destination);
+    tone.start(now);
+    tone.stop(now + 0.4);
+  }
+
+  /**
+   * Punchy Water Bazooka / Bubble Blaster pop blast.
+   */
+  public playBazookaBlast() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.16);
+    g.gain.setValueAtTime(0.24 * this.sfxVolume, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    this.playSplash();
+  }
+
+  /**
+   * Classic cartoon banana-peel slide whistle spin-out.
+   */
+  public playBananaSlip() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(980, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.26);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.36);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18 * this.sfxVolume, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  }
+
+  /**
+   * Surging Mini Tsunami wave rush sound effect.
+   */
+  public playTsunamiWave() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const len = Math.floor(ctx.sampleRate * 0.55);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      last = (last + 0.08 * w) / 1.08;
+      const env = Math.sin((i / len) * Math.PI);
+      data[i] = last * 2.5 * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(480, now);
+    bp.frequency.exponentialRampToValueAtTime(1450, now + 0.35);
+    bp.Q.value = 0.8;
+
+    const g = ctx.createGain();
+    g.gain.value = 0.26 * this.sfxVolume;
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    src.start(now);
+  }
+
+
   /**
    * Triumphant Duck Race finish-line trumpet fanfare.
    */
@@ -1129,6 +1299,145 @@ class WebAudioEngine {
     }
 
     speakFallback();
+  }
+
+  // ==================== ZOMBIE ATTACK SFX ====================
+
+  public playPeaPop(pitchScale = 1) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(210 * pitchScale, now + 0.065);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11 * this.sfxVolume, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
+  public playIceChime() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [1318.5, 1760].forEach((freq, idx) => {
+      const t = now + idx * 0.04;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.09 * this.sfxVolume, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    });
+  }
+
+  public playFireBlast() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.12);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11 * this.sfxVolume, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  public playMelonBoom() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.22);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22 * this.sfxVolume, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
+  public playZombieGroan() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    const base = 112 + Math.random() * 28;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.linearRampToValueAtTime(base * 0.78, now + 0.34);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.linearRampToValueAtTime(260, now + 0.34);
+    filter.Q.value = 3.5;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11 * this.sfxVolume, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.38);
+  }
+
+  public playHouseDoorEnter() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Wooden creak + victory brass ping
+    const creak = ctx.createOscillator();
+    const cg = ctx.createGain();
+    creak.type = 'sawtooth';
+    creak.frequency.setValueAtTime(165, now);
+    creak.frequency.linearRampToValueAtTime(235, now + 0.14);
+    creak.frequency.linearRampToValueAtTime(145, now + 0.28);
+    cg.gain.setValueAtTime(0.001, now);
+    cg.gain.linearRampToValueAtTime(0.1 * this.sfxVolume, now + 0.03);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    creak.connect(cg);
+    cg.connect(ctx.destination);
+    creak.start(now);
+    creak.stop(now + 0.32);
+
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const t = now + 0.16 + i * 0.07;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.16 * this.sfxVolume, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
   }
 }
 

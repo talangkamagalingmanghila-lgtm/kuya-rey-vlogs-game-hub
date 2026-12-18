@@ -9,6 +9,7 @@ const QUICK_CHIPS = [
   { label: '/gartic', cmd: '/gartic' },
   { label: '/puzzle', cmd: '/puzzle' },
   { label: '/ball', cmd: '/ball' },
+  { label: '/zombie', cmd: '/zombie' },
   { label: '/words', cmd: '/words' },
   { label: 'start', cmd: 'start' },
 ];
@@ -72,6 +73,17 @@ export const CommandBar: React.FC<{ onOpenAdminAuth: () => void }> = ({ onOpenAd
       pushCommandLog(trimmed, 'Switched stage to Ball Drop (3D Plinko).', 'success');
       return;
     }
+    if (
+      lower === '/zombie' ||
+      lower === 'zombie' ||
+      lower === 'zombie attack' ||
+      lower === '/pvz' ||
+      lower === 'pvz'
+    ) {
+      setActiveGame('zombie');
+      pushCommandLog(trimmed, 'Switched stage to Zombie Attack.', 'success');
+      return;
+    }
     if (lower === '/words' || lower === 'words') {
       setActiveGame('words');
       pushCommandLog(trimmed, 'Switched stage to Words on Stream.', 'success');
@@ -126,7 +138,7 @@ export const CommandBar: React.FC<{ onOpenAdminAuth: () => void }> = ({ onOpenAd
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Type command: /roleta, /duck, /bunotan, /gartic, /puzzle, /ball, /words, "add Juan, Maria", or "start"'
+              placeholder='Type command: /roleta, /duck, /bunotan, /gartic, /puzzle, /ball, /zombie, /words, "add Juan, Maria", or "start"'
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#13182B] border border-white/15 focus:border-[#06B6D4] focus:outline-none text-xs sm:text-sm text-slate-100 placeholder:text-slate-500"
             />
           </div>

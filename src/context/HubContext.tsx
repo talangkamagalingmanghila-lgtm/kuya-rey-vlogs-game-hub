@@ -125,7 +125,7 @@ interface AutoSaveSnapshot {
   audioPrefs: AudioPrefs;
 }
 
-const VALID_GAMES: GameId[] = ['roleta', 'duck', 'bunotan', 'gartic', 'puzzle', 'ball', 'words'];
+const VALID_GAMES: GameId[] = ['roleta', 'duck', 'bunotan', 'gartic', 'puzzle', 'ball', 'zombie', 'words'];
 const VALID_THEMES: BgThemeId[] = ['neon', 'river', 'galaxy', 'youtube'];
 
 function readInitialSnapshot(): AutoSaveSnapshot {

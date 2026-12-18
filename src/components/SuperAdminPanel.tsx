@@ -90,7 +90,7 @@ export const SuperAdminPanel: React.FC = () => {
           <div className="space-y-2">
             <p className="font-semibold text-slate-300">Game Access Tier (Free vs. Upgraded)</p>
             <div className="space-y-1.5">
-              {GAME_TABS.filter((g) => g.id !== 'puzzle' && g.id !== 'ball').map((game) => {
+              {GAME_TABS.filter((g) => g.id !== 'puzzle' && g.id !== 'ball' && g.id !== 'zombie').map((game) => {
                 const locked = Boolean(hubConfig.lockedGames[game.id]);
                 return (
                   <div

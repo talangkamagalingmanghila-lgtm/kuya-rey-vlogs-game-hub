@@ -18,6 +18,7 @@ import { BunotanGame } from './games/BunotanGame';
 import { GarticGame } from './games/GarticGame';
 import { PicturePuzzleGame } from './games/PicturePuzzleGame';
 import { BallDropGame } from './games/BallDropGame';
+import { ZombieAttackGame } from './games/ZombieAttackGame';
 import { WordsGame } from './games/WordsGame';
 import { GAME_TABS } from './types';
 import { audioEngine } from './utils/audioEngine';
@@ -65,6 +66,8 @@ const GameStageRouter: React.FC<{ onOpenAuth: () => void }> = ({ onOpenAuth }) =
       return <PicturePuzzleGame />;
     case 'ball':
       return <BallDropGame />;
+    case 'zombie':
+      return <ZombieAttackGame />;
     case 'words':
       return <WordsGame />;
     default:
@@ -100,7 +103,11 @@ const HubLayout: React.FC = () => {
     }
   }, [authReady, isSuperAdmin, setSuperAdminPanelOpen]);
 
-  const is3DGame = activeGame === 'roleta' || activeGame === 'duck' || activeGame === 'bunotan';
+  const is3DGame =
+    activeGame === 'roleta' ||
+    activeGame === 'duck' ||
+    activeGame === 'bunotan' ||
+    activeGame === 'zombie';
 
   return (
     <div className="relative min-h-screen flex flex-col text-slate-100">

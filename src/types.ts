@@ -1,4 +1,4 @@
-export type GameId = 'roleta' | 'duck' | 'bunotan' | 'gartic' | 'puzzle' | 'ball' | 'words';
+export type GameId = 'roleta' | 'duck' | 'bunotan' | 'gartic' | 'puzzle' | 'ball' | 'zombie' | 'words';
 
 export type BgThemeId = 'neon' | 'river' | 'galaxy' | 'youtube';
 
@@ -37,6 +37,7 @@ export interface LockedGamesMap {
   words: boolean;
   puzzle?: boolean;
   ball?: boolean;
+  zombie?: boolean;
 }
 
 export interface HubConfig {
@@ -163,6 +164,12 @@ export const GAME_TABS: GameTabMeta[] = [
     label: 'Ball Drop',
     shortLabel: 'Ball Drop',
     description: '3D Plinko & Conveyor Catch Giveaway',
+  },
+  {
+    id: 'zombie',
+    label: 'Zombie Attack',
+    shortLabel: 'Zombie Attack',
+    description: '3D Lawn Defense Survival Giveaway',
   },
   {
     id: 'words',

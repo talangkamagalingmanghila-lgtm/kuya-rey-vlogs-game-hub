@@ -358,17 +358,31 @@ export const BallDropGame: React.FC = () => {
     let cssH = container.clientHeight || 620;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+    let resizeRafId = 0;
     const updateSize = () => {
       const rect = container.getBoundingClientRect();
-      cssW = Math.max(320, Math.round(rect.width));
-      cssH = Math.max(320, Math.round(rect.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
+      const nextCssW = Math.max(320, Math.round(rect.width));
+      const nextCssH = Math.max(320, Math.round(rect.height));
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const nextCanvasW = Math.round(nextCssW * nextDpr);
+      const nextCanvasH = Math.round(nextCssH * nextDpr);
+      cssW = nextCssW;
+      cssH = nextCssH;
+      dpr = nextDpr;
+      if (canvas.width !== nextCanvasW) canvas.width = nextCanvasW;
+      if (canvas.height !== nextCanvasH) canvas.height = nextCanvasH;
     };
     updateSize();
 
-    const observer = new ResizeObserver(() => updateSize());
+    const scheduleResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = 0;
+        updateSize();
+      });
+    };
+
+    const observer = new ResizeObserver(scheduleResize);
     observer.observe(container);
 
     let rafId = 0;
@@ -1137,6 +1151,7 @@ export const BallDropGame: React.FC = () => {
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
       observer.disconnect();
     };
   }, [hasParticipants, spawnSparks]);
