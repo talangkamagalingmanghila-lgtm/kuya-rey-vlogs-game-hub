@@ -1,4 +1,4 @@
-export type GameId = 'roleta' | 'duck' | 'bunotan' | 'gartic' | 'words';
+export type GameId = 'roleta' | 'duck' | 'bunotan' | 'gartic' | 'puzzle' | 'words';
 
 export type BgThemeId = 'neon' | 'river' | 'galaxy' | 'youtube';
 
@@ -35,6 +35,7 @@ export interface LockedGamesMap {
   bunotan: boolean;
   gartic: boolean;
   words: boolean;
+  puzzle?: boolean;
 }
 
 export interface HubConfig {
@@ -79,12 +80,34 @@ export interface WinnerHistoryItem {
   timestamp: number;
 }
 
+export interface GarticCustomWordItem {
+  id: string;
+  word: string;
+  category: string;
+  hint?: string;
+}
+
 export interface GarticSavedState {
   dataUrl: string;
   category: WordCategory;
   wordIndex: number;
   answerRevealed: boolean;
   duration: number;
+  customWord?: {
+    word: string;
+    category: string;
+    hint?: string;
+  } | null;
+}
+
+export interface PicturePuzzleSavedState {
+  imageDataUrl: string;
+  secretAnswer: string;
+  categoryClue: string;
+  gridSize: 4 | 6 | 8;
+  duration: 60 | 90 | 120;
+  revealedTiles: number[];
+  answerRevealed: boolean;
 }
 
 export interface AudioPrefs {
@@ -126,6 +149,12 @@ export const GAME_TABS: GameTabMeta[] = [
     label: 'Gartic on Stream',
     shortLabel: 'Gartic',
     description: 'Draw & Guess with Chat',
+  },
+  {
+    id: 'puzzle',
+    label: 'Picture Puzzle',
+    shortLabel: 'Puzzle',
+    description: 'Hulaan Kung Sino / Photo Reveal',
   },
   {
     id: 'words',

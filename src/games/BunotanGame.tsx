@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Box, Gift, Shuffle, Sparkles, Users } from 'lucide-react';
+import { Box, Gift, RotateCcw, Shuffle, Sparkles, Users } from 'lucide-react';
 import { useHub } from '../context/HubContext';
 import { audioEngine } from '../utils/audioEngine';
 import { WinnerModal } from '../components/WinnerModal';
@@ -599,6 +599,23 @@ export const BunotanGame: React.FC = () => {
     phaseRef.current = 'idle';
   };
 
+  const handleNewGame = useCallback(() => {
+    drawTimersRef.current.forEach((id) => window.clearTimeout(id));
+    drawTimersRef.current = [];
+    if (tumbleIntervalRef.current !== null) {
+      window.clearInterval(tumbleIntervalRef.current);
+      tumbleIntervalRef.current = null;
+    }
+    drawingRef.current = false;
+    phaseRef.current = 'idle';
+    revealProgressRef.current = 0;
+    setIsDrawing(false);
+    setSelectedCardIdx(null);
+    setRevealedName(null);
+    setWinner(null);
+    audioEngine.playBrushPop(1.08);
+  }, []);
+
   return (
     <div className="flex flex-col gap-4 h-full">
       {/* Header */}
@@ -616,15 +633,26 @@ export const BunotanGame: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={isDrawing || participants.length === 0}
-          onClick={() => drawWinner()}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#F5B800] to-[#F97316] hover:brightness-110 disabled:opacity-40 text-slate-950 text-sm font-extrabold shadow-[0_0_24px_rgba(245,184,0,0.4)] transition-all cursor-pointer"
-        >
-          <Shuffle className={`w-4 h-4 ${isDrawing ? 'animate-spin' : ''}`} />
-          <span>{isDrawing ? 'Tumbling 3D Drum...' : 'SPIN DRUM & BUNOT'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isDrawing || participants.length === 0}
+            onClick={() => drawWinner()}
+            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#F5B800] to-[#F97316] hover:brightness-110 disabled:opacity-40 text-slate-950 text-sm font-extrabold shadow-[0_0_24px_rgba(245,184,0,0.4)] transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Shuffle className={`w-4 h-4 ${isDrawing ? 'animate-spin' : ''}`} />
+            <span>{isDrawing ? 'Tumbling 3D Drum...' : 'SPIN DRUM & BUNOT'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleNewGame}
+            className="min-h-[42px] inline-flex items-center gap-2 px-4 sm:px-5 py-2 rounded-xl bg-gradient-to-r from-[#10B981] to-[#22C55E] hover:brightness-110 text-slate-950 text-xs sm:text-sm font-black tracking-wide shadow-[0_0_22px_rgba(16,185,129,0.45)] transition-all cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="w-4 h-4 shrink-0 stroke-[2.5]" />
+            <span>NEW GAME</span>
+          </button>
+        </div>
       </div>
 
       {/* Empty Entries State */}
@@ -748,6 +776,7 @@ export const BunotanGame: React.FC = () => {
         gameLabel="Bunotan"
         onClose={handleCloseModal}
         onRemoveWinner={(name) => removeParticipantByName(name)}
+        onNewGame={handleNewGame}
       />
     </div>
   );

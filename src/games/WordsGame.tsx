@@ -6,7 +6,6 @@ import {
   Play,
   RotateCcw,
   Shuffle,
-  Sparkles,
   Trophy,
 } from 'lucide-react';
 import { PINOY_WORD_BANK, WordItem } from '../data/wordBank';
@@ -84,6 +83,11 @@ export const WordsGame: React.FC = () => {
     },
     [category, duration]
   );
+
+  const handleNewGame = useCallback(() => {
+    setCelebration(null);
+    startNewWord();
+  }, [startNewWord]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -208,11 +212,11 @@ export const WordsGame: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => startNewWord()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#06B6D4] hover:bg-[#0891B2] text-slate-950 text-xs font-bold transition-colors cursor-pointer"
+            onClick={handleNewGame}
+            className="min-h-[42px] inline-flex items-center gap-2 px-4 sm:px-5 py-2 rounded-xl bg-gradient-to-r from-[#10B981] to-[#22C55E] hover:brightness-110 text-slate-950 text-xs sm:text-sm font-black tracking-wide shadow-[0_0_22px_rgba(16,185,129,0.45)] transition-all cursor-pointer whitespace-nowrap"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>New Word</span>
+            <RotateCcw className="w-4 h-4 shrink-0 stroke-[2.5]" />
+            <span>NEW GAME</span>
           </button>
         </div>
       </div>
@@ -404,6 +408,7 @@ export const WordsGame: React.FC = () => {
         subtitle={celebration?.subtitle}
         spokenMessage={celebration?.spokenMessage}
         onClose={() => setCelebration(null)}
+        onNewGame={handleNewGame}
       />
     </div>
   );

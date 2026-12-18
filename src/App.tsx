@@ -16,13 +16,14 @@ import { RoletaGame } from './games/RoletaGame';
 import { DuckRaceGame } from './games/DuckRaceGame';
 import { BunotanGame } from './games/BunotanGame';
 import { GarticGame } from './games/GarticGame';
+import { PicturePuzzleGame } from './games/PicturePuzzleGame';
 import { WordsGame } from './games/WordsGame';
 import { GAME_TABS } from './types';
 import { audioEngine } from './utils/audioEngine';
 
 const GameStageRouter: React.FC<{ onOpenAuth: () => void }> = ({ onOpenAuth }) => {
   const { activeGame, hubConfig, isSuperAdmin } = useHub();
-  const isLocked = hubConfig.lockedGames[activeGame] && !isSuperAdmin;
+  const isLocked = Boolean(hubConfig.lockedGames[activeGame]) && !isSuperAdmin;
   const activeMeta = GAME_TABS.find((t) => t.id === activeGame);
 
   if (isLocked) {
@@ -59,6 +60,8 @@ const GameStageRouter: React.FC<{ onOpenAuth: () => void }> = ({ onOpenAuth }) =
       return <BunotanGame />;
     case 'gartic':
       return <GarticGame />;
+    case 'puzzle':
+      return <PicturePuzzleGame />;
     case 'words':
       return <WordsGame />;
     default:

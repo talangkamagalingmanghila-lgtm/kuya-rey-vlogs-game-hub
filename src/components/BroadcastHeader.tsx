@@ -207,7 +207,7 @@ export const BroadcastHeader: React.FC<Props> = ({ onOpenAuth, onOpenBranding })
         >
           {GAME_TABS.map((tab) => {
             const isActive = activeGame === tab.id;
-            const isLocked = hubConfig.lockedGames[tab.id];
+            const isLocked = Boolean(hubConfig.lockedGames[tab.id]);
             return (
               <button
                 key={tab.id}

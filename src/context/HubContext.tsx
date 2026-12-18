@@ -92,6 +92,8 @@ const DEFAULT_AUDIO_PREFS: AudioPrefs = {
 export const STORAGE_KEYS = {
   HUB_AUTOSAVE: 'krv_hub_autosave_v2',
   GARTIC_BOARD: 'krv_gartic_board_v2',
+  GARTIC_CUSTOM_WORDS: 'krv_gartic_custom_words_v1',
+  PICTURE_PUZZLE: 'krv_picture_puzzle_v1',
   SESSION_ENTERED: 'krv_session_entered_v1',
   WINNER_CUTOUT: 'krv_winner_cutout_v1',
   CONGRATS_VOICE: 'krv_congrats_voice_v1',
@@ -123,7 +125,7 @@ interface AutoSaveSnapshot {
   audioPrefs: AudioPrefs;
 }
 
-const VALID_GAMES: GameId[] = ['roleta', 'duck', 'bunotan', 'gartic', 'words'];
+const VALID_GAMES: GameId[] = ['roleta', 'duck', 'bunotan', 'gartic', 'puzzle', 'words'];
 const VALID_THEMES: BgThemeId[] = ['neon', 'river', 'galaxy', 'youtube'];
 
 function readInitialSnapshot(): AutoSaveSnapshot {
@@ -1038,9 +1040,13 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleGameLock = useCallback(
     async (game: GameId) => {
-      if (!user || !isSuperAdmin) return;
+      if (!user || !isSuperAdmin || game === 'puzzle') return;
       const nextLocked: LockedGamesMap = {
-        ...hubConfig.lockedGames,
+        roleta: hubConfig.lockedGames.roleta,
+        duck: hubConfig.lockedGames.duck,
+        bunotan: hubConfig.lockedGames.bunotan,
+        gartic: hubConfig.lockedGames.gartic,
+        words: hubConfig.lockedGames.words,
         [game]: !hubConfig.lockedGames[game],
       };
 

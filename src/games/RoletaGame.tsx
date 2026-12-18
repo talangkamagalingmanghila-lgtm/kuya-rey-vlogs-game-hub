@@ -5,6 +5,7 @@ import {
   EyeOff,
   Pause,
   Play,
+  RotateCcw,
   RotateCw,
   Sparkles,
   Square,
@@ -944,6 +945,20 @@ export const RoletaGame: React.FC = () => {
     setWinner(null);
   };
 
+  const handleNewGame = useCallback(() => {
+    stopSpin();
+    rotationRef.current = 0;
+    lastSliceIdxRef.current = -1;
+    lastPegIdxRef.current = -1;
+    if (engineRef.current) {
+      engineRef.current.wheelGroup.rotation.z = 0;
+      engineRef.current.flapperPivot.rotation.z = 0;
+    }
+    setWinner(null);
+    setWheelOff(false);
+    audioEngine.playBrushPop(1.08);
+  }, [stopSpin]);
+
   return (
     <div className="flex flex-col items-center justify-between gap-5 h-full">
       {/* Top Game Controls Bar */}
@@ -1047,6 +1062,16 @@ export const RoletaGame: React.FC = () => {
           >
             {wheelOff ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
             <span>{wheelOff ? 'WHEEL ON' : 'WHEEL OFF'}</span>
+          </button>
+
+          {/* Prominent NEW GAME Button */}
+          <button
+            type="button"
+            onClick={handleNewGame}
+            className="min-h-[42px] inline-flex items-center gap-2 px-4 sm:px-5 py-2 rounded-xl bg-gradient-to-r from-[#10B981] to-[#22C55E] hover:brightness-110 text-slate-950 text-xs sm:text-sm font-black tracking-wide shadow-[0_0_22px_rgba(16,185,129,0.45)] transition-all cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="w-4 h-4 shrink-0 stroke-[2.5]" />
+            <span>NEW GAME</span>
           </button>
         </div>
       </div>
@@ -1153,6 +1178,7 @@ export const RoletaGame: React.FC = () => {
         gameLabel="Roleta"
         onClose={handleCloseModal}
         onRemoveWinner={(name) => removeParticipantByName(name)}
+        onNewGame={handleNewGame}
       />
     </div>
   );

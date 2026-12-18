@@ -26,6 +26,7 @@ interface Props {
   spokenMessage?: string;
   onClose: () => void;
   onRemoveWinner?: (winner: string) => void;
+  onNewGame?: () => void;
 }
 
 const PRESENT_CHECK_SECONDS = 16;
@@ -35,6 +36,7 @@ function inferGameId(gameLabel: string): GameId {
   if (lower.includes('duck')) return 'duck';
   if (lower.includes('bunot')) return 'bunotan';
   if (lower.includes('gartic')) return 'gartic';
+  if (lower.includes('puzzle') || lower.includes('hulaan')) return 'puzzle';
   if (lower.includes('word')) return 'words';
   return 'roleta';
 }
@@ -56,6 +58,7 @@ export const WinnerModal: React.FC<Props> = ({
   spokenMessage,
   onClose,
   onRemoveWinner,
+  onNewGame,
 }) => {
   const {
     hubConfig,
@@ -182,6 +185,19 @@ export const WinnerModal: React.FC<Props> = ({
     }
     audioEngine.cancelSpeech();
     onClose();
+  };
+
+  const handleNewGame = () => {
+    if (status !== 'timeout') {
+      saveWinnerOnce();
+    }
+    audioEngine.cancelSpeech();
+    audioEngine.playBrushPop(1.1);
+    if (onNewGame) {
+      onNewGame();
+    } else {
+      onClose();
+    }
   };
 
   const handleUploadCutout = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -465,7 +481,7 @@ export const WinnerModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={handleConfirmPresent}
-            className={`flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+            className={`flex-1 min-w-[165px] min-h-[42px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
               status === 'confirmed'
                 ? 'bg-gradient-to-r from-emerald-400 to-teal-400 hover:brightness-110 text-slate-950 shadow-[0_0_24px_rgba(16,185,129,0.5)]'
                 : 'bg-gradient-to-r from-[#10B981] to-[#059669] hover:brightness-110 text-white shadow-[0_0_24px_rgba(16,185,129,0.45)]'
@@ -473,29 +489,39 @@ export const WinnerModal: React.FC<Props> = ({
           >
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>
-              {status === 'confirmed' ? 'CONFIRMED! (Next Round)' : 'PRESENT! (Confirm Winner)'}
+              {status === 'confirmed' ? 'CONFIRMED! (Next)' : 'PRESENT! (Confirm)'}
             </span>
           </button>
 
-          {/* 2. Remove & Draw Again */}
+          {/* 2. NEW GAME (Prominent Fresh Round Reset) */}
+          <button
+            type="button"
+            onClick={handleNewGame}
+            className="flex-1 min-w-[140px] min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#F97316] via-[#F59E0B] to-[#FACC15] hover:brightness-110 text-slate-950 text-xs sm:text-sm font-black tracking-wide shadow-[0_0_22px_rgba(249,115,22,0.5)] transition-all cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="w-4 h-4 shrink-0 stroke-[2.5]" />
+            <span>NEW GAME</span>
+          </button>
+
+          {/* 3. Remove & Draw Again */}
           {onRemoveWinner && (
             <button
               type="button"
               onClick={handleRemoveAndDrawAgain}
-              className="flex-1 min-w-[170px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#E11D48] to-[#FF0033] hover:brightness-110 text-white text-xs sm:text-sm font-extrabold shadow-[0_0_20px_rgba(225,29,72,0.45)] transition-all cursor-pointer"
+              className="flex-1 min-w-[160px] min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#E11D48] to-[#FF0033] hover:brightness-110 text-white text-xs sm:text-sm font-extrabold shadow-[0_0_20px_rgba(225,29,72,0.45)] transition-all cursor-pointer"
             >
               <UserMinus className="w-4 h-4 shrink-0" />
-              <span>Remove &amp; Draw Again</span>
+              <span>Remove &amp; Redraw</span>
             </button>
           )}
 
-          {/* 3. Pause / Resume & Reset 16s */}
+          {/* 4. Pause / Resume & Reset 16s */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={status === 'confirmed'}
               onClick={handleTogglePause}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+              className={`min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                 timerPaused
                   ? 'bg-[#06B6D4] border-[#67E8F9] text-slate-950'
                   : 'bg-[#161E38] hover:bg-[#1E294B] border-white/15 text-slate-100'
@@ -513,10 +539,10 @@ export const WinnerModal: React.FC<Props> = ({
               type="button"
               onClick={handleResetTimer}
               title="Reset Present Check to 16 seconds"
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#161E38] hover:bg-[#1E294B] border border-[#F5B800]/35 text-[#FDE047] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#161E38] hover:bg-[#1E294B] border border-[#F5B800]/35 text-[#FDE047] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset 16s</span>
+              <span>16s</span>
             </button>
           </div>
         </div>

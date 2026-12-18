@@ -1771,6 +1771,11 @@ export const DuckRaceGame: React.FC = () => {
     setWinner(null);
   };
 
+  const handleNewGame = useCallback(() => {
+    resetRace();
+    audioEngine.playBrushPop(1.08);
+  }, [resetRace]);
+
   return (
     <div className="flex flex-col gap-4 h-full">
       {/* Header & Race Controls */}
@@ -1861,12 +1866,11 @@ export const DuckRaceGame: React.FC = () => {
 
           <button
             type="button"
-            disabled={isRacing}
-            onClick={resetRace}
-            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-40 text-xs font-semibold text-white transition-colors cursor-pointer"
+            onClick={handleNewGame}
+            className="min-h-[42px] inline-flex items-center gap-2 px-4 sm:px-5 py-2 rounded-xl bg-gradient-to-r from-[#10B981] to-[#22C55E] hover:brightness-110 text-slate-950 text-xs sm:text-sm font-black tracking-wide shadow-[0_0_22px_rgba(16,185,129,0.45)] transition-all cursor-pointer whitespace-nowrap"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset</span>
+            <RotateCcw className="w-4 h-4 shrink-0 stroke-[2.5]" />
+            <span>NEW GAME</span>
           </button>
         </div>
       </div>
@@ -1984,6 +1988,7 @@ export const DuckRaceGame: React.FC = () => {
         subtitle={podium.length > 1 ? `2nd: ${podium[1]}${podium[2] ? ` • 3rd: ${podium[2]}` : ''}` : undefined}
         onClose={handleCloseModal}
         onRemoveWinner={(name) => removeParticipantByName(name)}
+        onNewGame={handleNewGame}
       />
     </div>
   );
